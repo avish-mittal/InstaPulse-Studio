@@ -1,0 +1,68 @@
+{
+  "id": "/",
+  "name": "InstaPulse Studio",
+  "short_name": "InstaPulse",
+  "description": "AI Reels Studio, Hinglish Voiceover, FFmpeg 1080x1920 Video Editor & Meta Graph Growth OS.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "dir": "ltr",
+  "lang": "en",
+  "categories": ["productivity", "photo", "social"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/screenshots/mobile-studio.png",
+      "sizes": "540x960",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "InstaPulse Studio 9:16 Reels Workspace"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Reel Studio",
+      "short_name": "Studio",
+      "description": "Generate Hinglish Reels scripts and voiceovers",
+      "url": "/studio",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Video Editor",
+      "short_name": "Editor",
+      "description": "Assemble and render 1080x1920 Reels",
+      "url": "/editor",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Queue & Publish",
+      "short_name": "Queue",
+      "description": "Review Quality Gate scores and approve Reels",
+      "url": "/calendar",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}
