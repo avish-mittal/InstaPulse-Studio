@@ -10,6 +10,7 @@ import {
   computeBestPostingTimes,
   getHashtagQuotaUsage,
   publishReelToInstagram,
+  sanitizeAccessToken,
 } from "./instagram-api";
 import { scoreContentPackage } from "./quality-gate";
 import { DATA_DIR, resolveSafeMediaPath } from "./storage";
@@ -294,4 +295,9 @@ test("reel_learnings stores post-mortem avoid rules for 24h loop", () => {
   assert.equal(memory[0].avoidNextTime.length, 2);
   assert.equal(memory[0].avoidNextTime[0], "Avoid slow intro >2.5s");
   db.prepare("DELETE FROM reel_learnings WHERE id = ?").run(id);
+});
+
+test("sanitizeAccessToken strips quotes, Bearer prefix, and OAuth fragment junk", () => {
+  assert.equal(sanitizeAccessToken(' "Bearer EAA123456#_ " '), "EAA123456");
+  assert.equal(sanitizeAccessToken("https://app.test/#access_token=IGA999&expires_in=3600"), "IGA999");
 });

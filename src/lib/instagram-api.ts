@@ -208,14 +208,32 @@ export async function handleOAuthCallback(
   return [saved];
 }
 
+export function sanitizeAccessToken(raw: string): string {
+  let clean = raw.trim().replace(/^["'`]+|["'`]+$/g, "").trim();
+  if (/^bearer\s+/i.test(clean)) {
+    clean = clean.replace(/^bearer\s+/i, "").trim();
+  }
+  const matchParam = clean.match(/access_token=([^&\s#]+)/i);
+  if (matchParam?.[1]) {
+    clean = decodeURIComponent(matchParam[1]);
+  }
+  return clean.replace(/#_$/, "").replace(/\s+/g, "");
+}
+
 export async function connectWithDirectToken(
   accessToken: string,
   authMode: AuthMode,
   optionalIgUserId?: string
 ): Promise<IgAccountSummary[]> {
-  const clean = accessToken.trim();
+  const clean = sanitizeAccessToken(accessToken);
   if (!clean) {
     throw new Error("Access token cannot be empty.");
+  }
+  if (clean.includes("••••")) {
+    throw new Error("Masked placeholder pasted instead of real token. Paste the full unmasked access token.");
+  }
+  if (clean.startsWith("AIza") || clean.startsWith("sk-")) {
+    throw new Error("That looks like an AI API key (Gemini/OpenAI). Paste your Meta/Instagram Access Token (starts with IGA... or EAA...) here instead.");
   }
 
   // EAA... tokens are Meta Business / Unified Login / Facebook Graph tokens (graph.facebook.com)
@@ -236,8 +254,12 @@ export async function connectWithDirectToken(
   } catch (igErr) {
     try {
       return await discoverAndSaveFacebookAccounts(clean, null, optionalIgUserId);
-    } catch {
-      throw igErr;
+    } catch (fbErr) {
+      const igMsg = igErr instanceof Error ? igErr.message : String(igErr);
+      const fbMsg = fbErr instanceof Error ? fbErr.message : String(fbErr);
+      throw new Error(
+        `Token rejected by Meta (${igMsg}). Verify you copied the complete active Instagram (IGA...) or Meta Graph (EAA...) token without extra text or expiry. (${fbMsg})`
+      );
     }
   }
 }
