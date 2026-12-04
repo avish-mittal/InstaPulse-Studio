@@ -90,9 +90,11 @@ export default function AppShell({ children, title, subtitle, actions }: ShellPr
       {/* Brand */}
       <div className="flex items-center justify-between px-2">
         <Link href="/" className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-500 text-white shadow-sm shadow-rose-500/30">
-            <Clapperboard className="h-4 w-4" />
-          </div>
+          <img
+            src="/icons/logo.png"
+            alt="InstaPulse Studio Logo"
+            className="h-8 w-8 rounded-lg object-cover ring-1 ring-white/15"
+          />
           <div>
             <div className="text-sm font-semibold tracking-tight text-white">
               InstaPulse <span className="text-rose-400">Studio</span>
