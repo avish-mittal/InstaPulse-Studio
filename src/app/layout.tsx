@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import PwaRegister from "@/components/PwaRegister";
 import "./globals.css";
 
@@ -37,6 +38,9 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body className="min-h-screen bg-[#09090B] text-zinc-100 antialiased selection:bg-rose-500/30 selection:text-white">
+        <Script id="instapulse-sw-register" strategy="beforeInteractive">
+          {`if (typeof window !== 'undefined' && 'serviceWorker' in navigator) { window.addEventListener('load', function() { navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function(){}); }); }`}
+        </Script>
         <PwaRegister />
         {children}
       </body>

@@ -6,13 +6,94 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": [
+    "window-controls-overlay",
+    "tabbed",
+    "standalone",
+    "minimal-ui"
+  ],
+  "tab_strip": {
+    "home_tab": {
+      "url": "/"
+    },
+    "new_tab_button": {
+      "url": "/studio"
+    }
+  },
   "orientation": "portrait-primary",
   "background_color": "#09090b",
   "theme_color": "#09090b",
   "dir": "ltr",
   "lang": "en",
+  "prefer_related_applications": false,
   "categories": ["productivity", "photo", "social"],
+  "launch_handler": {
+    "client_mode": ["focus-existing", "auto"]
+  },
+  "edge_side_panel": {
+    "preferred_width": 420
+  },
+  "note_taking": {
+    "new_note_url": "/studio"
+  },
+  "scope_extensions": [
+    {
+      "origin": "https://graph.instagram.com"
+    }
+  ],
+  "share_target": {
+    "action": "/studio",
+    "method": "GET",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url"
+    }
+  },
+  "file_handlers": [
+    {
+      "action": "/editor",
+      "accept": {
+        "video/mp4": [".mp4"],
+        "video/quicktime": [".mov"],
+        "video/webm": [".webm"],
+        "image/png": [".png"],
+        "image/jpeg": [".jpg", ".jpeg"],
+        "image/webp": [".webp"]
+      }
+    }
+  ],
+  "protocol_handlers": [
+    {
+      "protocol": "web+instapulse",
+      "url": "/studio?topic=%s"
+    }
+  ],
+  "widgets": [
+    {
+      "name": "InstaPulse Queue Summary",
+      "short_name": "Reel Queue",
+      "description": "Quick status for pending Reels and AI Auto-Pilot.",
+      "tag": "instapulse-queue",
+      "template": "queue-summary",
+      "ms_ac_template": "/manifest.webmanifest",
+      "data": "/api/dashboard",
+      "type": "application/json",
+      "screenshots": [
+        {
+          "src": "/screenshots/mobile-studio.png",
+          "sizes": "540x960",
+          "label": "InstaPulse Studio Widget"
+        }
+      ],
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ],
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -39,7 +120,14 @@
       "sizes": "540x960",
       "type": "image/png",
       "form_factor": "narrow",
-      "label": "InstaPulse Studio 9:16 Reels Workspace"
+      "label": "InstaPulse Studio Mobile Reels Workspace"
+    },
+    {
+      "src": "/screenshots/desktop-studio.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "InstaPulse Studio Desktop Command Center"
     }
   ],
   "shortcuts": [

@@ -131,6 +131,13 @@ export default function StudioPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const sharedTopic = [params.get("topic"), params.get("title"), params.get("text"), params.get("url")]
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+    if (sharedTopic) {
+      setTopicInput(sharedTopic.replace(/^web\+instapulse:\/?\/?/, ""));
+    }
     void loadData(params.get("project") || undefined);
   }, []);
 

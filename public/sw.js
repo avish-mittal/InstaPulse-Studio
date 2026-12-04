@@ -1,6 +1,11 @@
-const CACHE_VERSION = "instapulse-studio-v1";
+const CACHE_VERSION = "instapulse-studio-v2";
 const PRECACHE_URLS = [
   "/",
+  "/studio",
+  "/editor",
+  "/calendar",
+  "/analytics",
+  "/settings",
   "/offline.html",
   "/manifest.webmanifest",
   "/icons/icon-192.png",
@@ -39,7 +44,6 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never intercept API endpoints, media streaming, or Next dev HMR
   if (
     url.pathname.startsWith("/api/") ||
     url.pathname.startsWith("/_next/webpack-hmr")
@@ -47,7 +51,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Page navigations: network-first with cache + offline fallback
   if (request.mode === "navigate") {
     event.respondWith(
       fetch(request)
@@ -74,7 +77,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static assets: stale-while-revalidate
   event.respondWith(
     caches.match(request).then((cached) => {
       const networkFetch = fetch(request)
@@ -97,6 +99,22 @@ self.addEventListener("fetch", (event) => {
       return cached || networkFetch;
     })
   );
+});
+
+self.addEventListener("sync", (event) => {
+  if (event.tag === "instapulse-sync") {
+    event.waitUntil(
+      fetch("/api/dashboard", { cache: "no-store" }).catch(() => undefined)
+    );
+  }
+});
+
+self.addEventListener("periodicsync", (event) => {
+  if (event.tag === "instapulse-periodic-refresh") {
+    event.waitUntil(
+      fetch("/api/dashboard", { cache: "no-store" }).catch(() => undefined)
+    );
+  }
 });
 
 self.addEventListener("push", (event) => {
