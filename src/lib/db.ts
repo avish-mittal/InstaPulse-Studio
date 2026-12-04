@@ -276,8 +276,20 @@ function initSchema(db: DatabaseSync): void {
   `);
 }
 
+function resolveDefaultAppUrl(): string {
+  if (process.env.APP_BASE_URL?.trim()) return process.env.APP_BASE_URL.trim().replace(/\/+$/, "");
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()) {
+    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim()}`;
+  }
+  if (process.env.VERCEL_URL?.trim()) {
+    return `https://${process.env.VERCEL_URL.trim()}`;
+  }
+  return "https://insta-pulse-studio.vercel.app";
+}
+
 function seedDefaults(db: DatabaseSync): void {
   const now = new Date().toISOString();
+  const defaultAppUrl = resolveDefaultAppUrl();
   const defaults: Record<string, string> = {
     require_approval_before_publish: "true",
     auto_publish_approved: "false",
@@ -292,8 +304,10 @@ function seedDefaults(db: DatabaseSync): void {
     analytics_sync_interval_hours: "6",
     preferred_ai_provider: "auto",
     preferred_tts_provider: "auto",
-    app_base_url: process.env.APP_BASE_URL || "http://localhost:3000",
-    public_media_base_url: process.env.PUBLIC_MEDIA_BASE_URL || "",
+    app_base_url: defaultAppUrl,
+    public_media_base_url:
+      process.env.PUBLIC_MEDIA_BASE_URL?.trim() ||
+      (process.env.VERCEL === "1" ? defaultAppUrl : ""),
   };
 
   const stmt = db.prepare(

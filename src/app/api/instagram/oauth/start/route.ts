@@ -10,7 +10,8 @@ export async function POST(req: NextRequest) {
       body.provider === "facebook_graph" ? "facebook_graph" : "instagram_login";
 
     const origin =
-      req.headers.get("origin") || getSetting("app_base_url", "http://localhost:3000");
+      req.headers.get("origin") ||
+      getSetting("app_base_url", "https://insta-pulse-studio.vercel.app");
 
     const { url } = createOAuthAuthorizationUrl(provider, origin);
     return NextResponse.json({ url });

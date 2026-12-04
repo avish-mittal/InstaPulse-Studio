@@ -1,8 +1,14 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const ROOT_DIR = process.cwd();
-export const DATA_DIR = path.join(ROOT_DIR, "data");
+const DEFAULT_DATA_DIR =
+  process.env.VERCEL === "1"
+    ? path.join(os.tmpdir(), "instapulse-data")
+    : path.join(ROOT_DIR, "data");
+
+export const DATA_DIR = process.env.DATA_DIR?.trim() || DEFAULT_DATA_DIR;
 export const MEDIA_DIRS = {
   uploads: path.join(DATA_DIR, "uploads"),
   voiceovers: path.join(DATA_DIR, "voiceovers"),

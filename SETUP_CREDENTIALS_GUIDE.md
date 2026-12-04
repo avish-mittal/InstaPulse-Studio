@@ -30,7 +30,7 @@ Your Instagram account must be a **Professional Account** (**Creator** or **Busi
 4. Open **Instagram → API setup with Instagram login**:
    - Under **Generate access tokens**, click **Add account** and log in with your **Instagram username & password** (no Facebook login).
    - Click **Generate token** and copy the token.
-5. Open `http://localhost:3000/settings` in InstaPulse AI:
+5. Open `https://insta-pulse-studio.vercel.app/settings` in InstaPulse Studio:
    - Keep **Instagram Login Token (No Facebook)** selected.
    - Paste your token and click **Validate & Connect Token**.
 
@@ -39,14 +39,14 @@ Your Instagram account must be a **Professional Account** (**Creator** or **Busi
    - Copy your **Instagram App ID** and **Instagram App Secret**.
    - Click **Set up Instagram business login** and add this **OAuth Redirect URI**:
      ```text
-     http://localhost:3000/api/instagram/oauth/callback
+     https://insta-pulse-studio.vercel.app/api/instagram/oauth/callback
      ```
 2. Ensure these official Instagram Login scopes are enabled:
    - `instagram_business_basic`
    - `instagram_business_manage_insights`
    - `instagram_business_content_publish`
    - `instagram_business_manage_comments`
-3. In `http://localhost:3000/settings`, paste **Instagram App ID** and **Instagram App Secret**, save, and click **Connect with Instagram (Official OAuth 2.0)**.
+3. In `https://insta-pulse-studio.vercel.app/settings`, paste **Instagram App ID** and **Instagram App Secret**, save, and click **Connect with Instagram (Official OAuth 2.0)**.
 
 > **Note on Competitor Lookups:** Meta only exposes automated `business_discovery` competitor lookups on Facebook-linked endpoints (`graph.facebook.com`). In Instagram-only mode, all of your own profile analytics, demographics, Reels insights, AI strategy, editing, scheduling, and publishing work natively, and you can log competitor benchmarks manually in **Analytics & Competitors** (`/analytics`) for AI strategy context.
 

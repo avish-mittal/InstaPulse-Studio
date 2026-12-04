@@ -40,7 +40,7 @@ export default function SettingsPage() {
     public_media_base_url: "",
     preferred_ai_provider: "auto",
     preferred_tts_provider: "auto",
-    app_base_url: "http://localhost:3000",
+    app_base_url: "https://insta-pulse-studio.vercel.app",
   });
 
   const [activeTab, setActiveTab] = useState<"instagram" | "vault" | "policy">("instagram");
@@ -548,7 +548,7 @@ export default function SettingsPage() {
             </label>
             <input
               type="url"
-              placeholder="https://your-tunnel.trycloudflare.com"
+              placeholder="https://insta-pulse-studio.vercel.app"
               value={settings.public_media_base_url}
               onChange={(e) =>
                 setSettings((s) => ({ ...s, public_media_base_url: e.target.value }))

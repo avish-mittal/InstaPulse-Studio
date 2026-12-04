@@ -15,7 +15,7 @@ const SECRET_KEYS = [
   { key: "pixabay_api_key", env: "PIXABAY_API_KEY" },
 ] as const;
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   const secrets: Record<string, { configured: boolean; masked: string }> = {};
   for (const item of SECRET_KEYS) {
     const val = getVaultSecret(item.key, item.env);
@@ -25,15 +25,26 @@ export async function GET() {
     };
   }
 
+  const reqOrigin = req.nextUrl?.origin;
+  const storedBase = getSetting("app_base_url", "https://insta-pulse-studio.vercel.app");
+  const effectiveBase =
+    reqOrigin && (!storedBase || storedBase.includes("localhost")) && !reqOrigin.includes("localhost")
+      ? reqOrigin
+      : storedBase || reqOrigin || "https://insta-pulse-studio.vercel.app";
+
   return NextResponse.json({
     secrets,
     settings: {
       require_approval_before_publish: getSetting("require_approval_before_publish", "true"),
       auto_publish_approved: getSetting("auto_publish_approved", "false"),
-      public_media_base_url: getSetting("public_media_base_url", ""),
+      autopilot_auto_publish: getSetting("autopilot_auto_publish", "false"),
+      public_media_base_url: getSetting(
+        "public_media_base_url",
+        process.env.PUBLIC_MEDIA_BASE_URL || "https://insta-pulse-studio.vercel.app"
+      ),
       preferred_ai_provider: getSetting("preferred_ai_provider", "auto"),
       preferred_tts_provider: getSetting("preferred_tts_provider", "auto"),
-      app_base_url: getSetting("app_base_url", "http://localhost:3000"),
+      app_base_url: effectiveBase,
     },
   });
 }
@@ -60,6 +71,7 @@ export async function POST(req: NextRequest) {
       const allowed = [
         "require_approval_before_publish",
         "auto_publish_approved",
+        "autopilot_auto_publish",
         "public_media_base_url",
         "preferred_ai_provider",
         "preferred_tts_provider",
