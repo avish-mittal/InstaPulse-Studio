@@ -1,0 +1,86 @@
+import crypto from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { generateFullReelPackage } from "@/lib/ai-engine";
+import { getDb, logAudit } from "@/lib/db";
+import { getActiveAccount } from "@/lib/instagram-api";
+import { DEFAULT_EDITOR_CONFIG } from "@/lib/video-pipeline";
+
+export async function POST(req: NextRequest) {
+  try {
+    const body = (await req.json()) as {
+      topic?: string;
+      angle?: string;
+      durationSec?: number;
+      tone?: string;
+      saveProject?: boolean;
+    };
+
+    if (!body.topic?.trim()) {
+      return NextResponse.json({ error: "Topic is required." }, { status: 400 });
+    }
+
+    const account = getActiveAccount();
+    const pkg = await generateFullReelPackage({
+      accountId: account?.id || null,
+      topic: body.topic.trim(),
+      angle: body.angle,
+      durationSec: body.durationSec,
+      tone: body.tone,
+    });
+
+    let projectId: string | null = null;
+    if (body.saveProject !== false) {
+      projectId = crypto.randomUUID();
+      const now = new Date().toISOString();
+      const coverConfig = {
+        template: "gradient_bold",
+        headline: pkg.coverHeadline || pkg.title,
+        subheadline: pkg.coverSubheadline || pkg.hook,
+        badgeText: "REEL GUIDE",
+        accentColor: "#F43F5E",
+        backgroundColor: "#0F172A",
+      };
+
+      getDb()
+        .prepare(
+          `INSERT INTO reel_projects (
+            id, account_id, title, topic, niche_angle, hook, script, scenes_json,
+            caption, hashtags_json, seo_keywords_json, audio_recommendation_json,
+            cover_config_json, editor_config_json, source_clips_json,
+            status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scripted', ?, ?)`
+        )
+        .run(
+          projectId,
+          account?.id || null,
+          pkg.title,
+          body.topic.trim(),
+          body.angle || null,
+          pkg.hook,
+          pkg.script,
+          JSON.stringify(pkg.scenes || []),
+          pkg.caption,
+          JSON.stringify(pkg.hashtags || []),
+          JSON.stringify(pkg.seoKeywords || []),
+          JSON.stringify(pkg.audioRecommendation || {}),
+          JSON.stringify(coverConfig),
+          JSON.stringify(DEFAULT_EDITOR_CONFIG),
+          JSON.stringify([]),
+          now,
+          now
+        );
+
+      logAudit("reel_project_generated", "reel_project", projectId, {
+        title: pkg.title,
+        provider: pkg.provider,
+      });
+    }
+
+    return NextResponse.json({ ok: true, projectId, package: pkg });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to generate Reel package" },
+      { status: 400 }
+    );
+  }
+}

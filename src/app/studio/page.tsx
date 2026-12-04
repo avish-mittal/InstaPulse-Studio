@@ -1,0 +1,984 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import AppShell from "@/components/AppShell";
+import { PillBadge, StatusAlert } from "@/components/ui";
+import {
+  Clapperboard,
+  Image as ImageIcon,
+  Mic,
+  Music,
+  Plus,
+  RefreshCw,
+  Save,
+  Sparkles,
+  Trash2,
+  Upload,
+  Wand2,
+} from "lucide-react";
+
+interface SceneItem {
+  id: string;
+  durationSec: number;
+  sceneStyle?: "cinematic" | "cream_break" | "dramatic_slam";
+  narration: string;
+  onScreenText: string;
+  visualPrompt: string;
+  stockKeywords?: string;
+  clipPath?: string;
+  transition?: string;
+}
+
+interface ReelProject {
+  id: string;
+  title: string;
+  topic: string | null;
+  hook: string;
+  script: string;
+  scenes: SceneItem[];
+  caption: string;
+  hashtags: string[];
+  seo_keywords: string[];
+  audio_recommendation: {
+    mood?: string;
+    genre?: string;
+    bpmRange?: string;
+    styleNotes?: string;
+    voiceoverStyle?: string;
+  };
+  selected_audio_id: string | null;
+  voiceover_path: string | null;
+  voiceover_engine: string | null;
+  voiceover_duration_sec: number;
+  cover_path: string | null;
+  cover_config: {
+    template: "gradient_bold" | "editorial_glass" | "neon_pulse" | "split_frame";
+    headline: string;
+    subheadline: string;
+    badgeText: string;
+    accentColor: string;
+    backgroundColor: string;
+  };
+  rendered_video_path: string | null;
+}
+
+interface AudioTrack {
+  id: string;
+  title: string;
+  artist: string | null;
+  mood: string | null;
+  bpm: number | null;
+  source_type: string;
+  file_path: string | null;
+  instagram_audio_ref: string | null;
+}
+
+export default function StudioPage() {
+  const [projects, setProjects] = useState<ReelProject[]>([]);
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [project, setProject] = useState<ReelProject | null>(null);
+  const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
+
+  // Generator Form
+  const [topicInput, setTopicInput] = useState("");
+  const [angleInput, setAngleInput] = useState("");
+  const [durationSec, setDurationSec] = useState(26);
+  const [genBusy, setGenBusy] = useState(false);
+
+  // Tabs
+  const [leftTab, setLeftTab] = useState<"script" | "seo">("script");
+  const [rightTab, setRightTab] = useState<"audio" | "cover">("audio");
+
+  // Studio Actions
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [voBusy, setVoBusy] = useState(false);
+  const [voEngine, setVoEngine] = useState<
+    "auto" | "gemini" | "elevenlabs" | "openai" | "local_sapi"
+  >("auto");
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [seoBusy, setSeoBusy] = useState(false);
+
+  // Audio Log Form
+  const [newAudioTitle, setNewAudioTitle] = useState("");
+  const [newAudioMood] = useState("Upbeat Electronic");
+  const [newAudioRef, setNewAudioRef] = useState("");
+  const [showRefForm, setShowRefForm] = useState(false);
+
+  const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+
+  const loadData = async (preferredId?: string) => {
+    const [pRes, aRes] = await Promise.all([
+      fetch("/api/projects", { cache: "no-store" }),
+      fetch("/api/audio", { cache: "no-store" }),
+    ]);
+    if (aRes.ok) {
+      const aData = await aRes.json();
+      setAudioTracks(aData.tracks || []);
+    }
+    if (pRes.ok) {
+      const pData = await pRes.json();
+      const list: ReelProject[] = pData.projects || [];
+      setProjects(list);
+      const targetId = preferredId || selectedId || list[0]?.id || "";
+      if (targetId) {
+        setSelectedId(targetId);
+        const found = list.find((p) => p.id === targetId) || list[0] || null;
+        setProject(found);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    void loadData(params.get("project") || undefined);
+  }, []);
+
+  const handleSelectProject = (id: string) => {
+    setSelectedId(id);
+    setProject(projects.find((p) => p.id === id) || null);
+  };
+
+  const handleGenerateReel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!topicInput.trim()) return;
+    setGenBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch("/api/ai/generate-reel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: topicInput,
+          angle: angleInput,
+          durationSec,
+          saveProject: true,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setStatusMsg({ type: "err", text: json.error || "AI generation failed" });
+      } else {
+        setTopicInput("");
+        setAngleInput("");
+        setStatusMsg({
+          type: "ok",
+          text: `Drafted full Reel package (${json.package?.provider || "AI"}).`,
+        });
+        await loadData(json.projectId);
+      }
+    } finally {
+      setGenBusy(false);
+    }
+  };
+
+  const handleCreateBlankProject = async () => {
+    const res = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Custom Reel Draft",
+        hook: "Stop doing this one mistake...",
+        script: "Here is the faster way to level up your workflow in under 30 seconds.",
+        scenes: [
+          {
+            id: "scene-1",
+            durationSec: 4,
+            sceneStyle: "cinematic",
+            narration: "Stop doing this one mistake when building your daily routine.",
+            onScreenText: "STOP DOING THIS",
+            visualPrompt: "Close-up creator hook",
+            transition: "fade",
+          },
+          {
+            id: "scene-2",
+            durationSec: 5,
+            sceneStyle: "cream_break",
+            narration: "Here is the faster way to level up your workflow in under 30 seconds.",
+            onScreenText: "Here is the faster way to level up your workflow in under 30 seconds.",
+            visualPrompt: "Cream card text",
+            transition: "slideleft",
+          },
+        ],
+      }),
+    });
+    const json = await res.json();
+    if (res.ok && json.project) {
+      await loadData(json.project.id);
+    }
+  };
+
+  const handleSaveProject = async () => {
+    if (!project) return;
+    setSaveBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/projects/${project.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: project.title,
+          hook: project.hook,
+          script: project.script,
+          scenes: project.scenes,
+          caption: project.caption,
+          hashtags: project.hashtags,
+          seo_keywords: project.seo_keywords,
+          selected_audio_id: project.selected_audio_id,
+          cover_config: project.cover_config,
+        }),
+      });
+      if (res.ok) {
+        setStatusMsg({ type: "ok", text: "Project saved." });
+        await loadData(project.id);
+      }
+    } finally {
+      setSaveBusy(false);
+    }
+  };
+
+  const handleOptimizeSeo = async () => {
+    if (!project) return;
+    setSeoBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch("/api/ai/optimize-seo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: project.topic || project.title,
+          draftCaption: project.caption || project.script,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setStatusMsg({ type: "err", text: json.error || "SEO optimization failed" });
+      } else {
+        setProject({
+          ...project,
+          caption: json.optimizedCaption,
+          hashtags: json.hashtags || [],
+          seo_keywords: json.seoKeywords || [],
+        });
+        setStatusMsg({ type: "ok", text: "Caption, hashtags & SEO keywords updated." });
+      }
+    } finally {
+      setSeoBusy(false);
+    }
+  };
+
+  const handleGenerateVoiceover = async () => {
+    if (!project) return;
+    setVoBusy(true);
+    setStatusMsg(null);
+    try {
+      await handleSaveProject();
+      const res = await fetch(`/api/projects/${project.id}/voiceover`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: project.script,
+          scenes: project.scenes,
+          engine: voEngine,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setStatusMsg({ type: "err", text: json.error || "Voiceover failed" });
+      } else {
+        setStatusMsg({
+          type: "ok",
+          text: `Voiceover ready (${json.voiceover.durationSec}s · ${json.voiceover.engine}).`,
+        });
+        await loadData(project.id);
+      }
+    } finally {
+      setVoBusy(false);
+    }
+  };
+
+  const handleGenerateCover = async () => {
+    if (!project) return;
+    setCoverBusy(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/cover`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(project.cover_config),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setStatusMsg({ type: "err", text: json.error || "Cover design failed" });
+      } else {
+        setStatusMsg({ type: "ok", text: "1080×1920 cover rendered." });
+        await loadData(project.id);
+      }
+    } finally {
+      setCoverBusy(false);
+    }
+  };
+
+  const handleUploadAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("kind", "audio");
+    const upRes = await fetch("/api/upload", { method: "POST", body: fd });
+    const upJson = await upRes.json();
+    if (upRes.ok) {
+      await fetch("/api/audio", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: file.name.replace(/\.[^.]+$/, ""),
+          mood: newAudioMood,
+          durationSec: upJson.durationSec,
+          sourceType: "local_royalty_free",
+          filePath: upJson.relativePath,
+        }),
+      });
+      await loadData(project?.id);
+      setStatusMsg({ type: "ok", text: `Uploaded audio: ${file.name}` });
+    }
+  };
+
+  const handleAddTrendingRef = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newAudioTitle.trim()) return;
+    await fetch("/api/audio", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: newAudioTitle.trim(),
+        mood: newAudioMood,
+        sourceType: "instagram_trending_ref",
+        instagramAudioRef: newAudioRef.trim(),
+      }),
+    });
+    setNewAudioTitle("");
+    setNewAudioRef("");
+    setShowRefForm(false);
+    await loadData(project?.id);
+  };
+
+  return (
+    <AppShell
+      title="Reel Studio"
+      subtitle="Draft Hinglish scripts, scene beats, Gemini voiceovers, covers & SEO"
+      actions={
+        project && (
+          <>
+            <button
+              onClick={handleSaveProject}
+              disabled={saveBusy}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#17171C] px-3.5 py-2 text-xs font-medium text-zinc-200 transition hover:bg-zinc-800 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5 text-zinc-400" />
+              {saveBusy ? "Saving..." : "Save"}
+            </button>
+            <Link
+              href={`/editor?project=${project.id}`}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-600"
+            >
+              <Clapperboard className="h-3.5 w-3.5" />
+              Open Video Editor
+            </Link>
+          </>
+        )
+      }
+    >
+      {statusMsg && (
+        <StatusAlert
+          type={statusMsg.type}
+          message={statusMsg.text}
+          onDismiss={() => setStatusMsg(null)}
+        />
+      )}
+
+      {/* Top Prompt Bar + Project Switcher */}
+      <div className="mb-6 grid gap-4 lg:grid-cols-12">
+        <form onSubmit={handleGenerateReel} className="studio-card p-4 lg:col-span-8">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
+              <Sparkles className="h-3.5 w-3.5 text-rose-400" />
+              New AI Reel Draft
+            </span>
+            <button
+              type="button"
+              onClick={handleCreateBlankProject}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400 hover:text-white"
+            >
+              <Plus className="h-3 w-3" />
+              Blank Draft
+            </button>
+          </div>
+          <div className="flex flex-col gap-2.5 sm:flex-row">
+            <input
+              type="text"
+              placeholder="Topic (e.g. 10 lakh ki car lene se pehle ye 3 kharche dekh lo)"
+              value={topicInput}
+              onChange={(e) => setTopicInput(e.target.value)}
+              className="studio-input flex-1 px-3 py-2 text-xs"
+            />
+            <input
+              type="text"
+              placeholder="Angle (optional)"
+              value={angleInput}
+              onChange={(e) => setAngleInput(e.target.value)}
+              className="studio-input w-full px-3 py-2 text-xs sm:w-36"
+            />
+            <select
+              value={durationSec}
+              onChange={(e) => setDurationSec(Number(e.target.value))}
+              className="studio-input px-3 py-2 text-xs"
+            >
+              <option value={15}>15s</option>
+              <option value={26}>26s</option>
+              <option value={45}>45s</option>
+              <option value={60}>60s</option>
+            </select>
+            <button
+              type="submit"
+              disabled={genBusy || !topicInput.trim()}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-rose-500 px-4 py-2 text-xs font-semibold text-white transition hover:bg-rose-600 disabled:opacity-50"
+            >
+              {genBusy ? (
+                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Wand2 className="h-3.5 w-3.5" />
+              )}
+              {genBusy ? "Drafting..." : "Generate"}
+            </button>
+          </div>
+        </form>
+
+        <div className="studio-card flex flex-col justify-between p-4 lg:col-span-4">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-white">Active Project</span>
+            <span className="tabular-nums text-[11px] text-zinc-500">
+              {projects.length} saved
+            </span>
+          </div>
+          <select
+            value={selectedId}
+            onChange={(e) => handleSelectProject(e.target.value)}
+            className="studio-input mt-2.5 w-full px-3 py-2 text-xs"
+          >
+            {projects.length === 0 && <option value="">No projects yet</option>}
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {project && (
+        <div className="grid gap-6 lg:grid-cols-12">
+          {/* Left Workspace (Script & Scenes / SEO) */}
+          <div className="space-y-4 lg:col-span-8">
+            <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#111115] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setLeftTab("script")}
+                className={`rounded-md px-3.5 py-1.5 font-medium transition ${
+                  leftTab === "script"
+                    ? "bg-white/[0.1] text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Script & Storyboard ({project.scenes.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setLeftTab("seo")}
+                className={`rounded-md px-3.5 py-1.5 font-medium transition ${
+                  leftTab === "seo"
+                    ? "bg-white/[0.1] text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Caption & SEO
+              </button>
+            </div>
+
+            {leftTab === "script" ? (
+              <div className="studio-card space-y-5 p-6">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
+                      Project Title
+                    </label>
+                    <input
+                      type="text"
+                      value={project.title}
+                      onChange={(e) => setProject({ ...project, title: e.target.value })}
+                      className="studio-input w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
+                      2s Scroll-Stop Hook
+                    </label>
+                    <input
+                      type="text"
+                      value={project.hook || ""}
+                      onChange={(e) => setProject({ ...project, hook: e.target.value })}
+                      className="studio-input w-full px-3 py-2 text-xs text-amber-200"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
+                    Full Voiceover Script
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={project.script || ""}
+                    onChange={(e) => setProject({ ...project, script: e.target.value })}
+                    className="studio-input w-full p-3 text-xs leading-relaxed"
+                  />
+                </div>
+
+                {/* Scene Cards */}
+                <div>
+                  <div className="mb-3 flex items-center justify-between">
+                    <span className="text-xs font-semibold text-white">Scene Beats</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setProject({
+                          ...project,
+                          scenes: [
+                            ...project.scenes,
+                            {
+                              id: `scene-${project.scenes.length + 1}`,
+                              durationSec: 4,
+                              sceneStyle: "cinematic",
+                              narration: "",
+                              onScreenText: "Key Point",
+                              visualPrompt: "Modern Indian city visual",
+                              transition: "fade",
+                            },
+                          ],
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#17171C] px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-zinc-800"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Add Scene
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    {project.scenes.map((sc, idx) => (
+                      <div key={sc.id || idx} className="studio-card-elevated space-y-2.5 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-[11px] font-semibold text-rose-400">
+                              #{String(idx + 1).padStart(2, "0")}
+                            </span>
+                            <select
+                              value={sc.sceneStyle || "cinematic"}
+                              onChange={(e) => {
+                                const next = [...project.scenes];
+                                next[idx] = {
+                                  ...sc,
+                                  sceneStyle: e.target.value as SceneItem["sceneStyle"],
+                                };
+                                setProject({ ...project, scenes: next });
+                              }}
+                              className="studio-input px-2 py-1 text-[11px]"
+                            >
+                              <option value="cinematic">Cinematic B-Roll</option>
+                              <option value="cream_break">Cream Text Card</option>
+                              <option value="dramatic_slam">Dramatic Impact</option>
+                            </select>
+                            <div className="flex items-center gap-1 text-[11px] text-zinc-400">
+                              <input
+                                type="number"
+                                min={1}
+                                max={30}
+                                value={sc.durationSec}
+                                onChange={(e) => {
+                                  const next = [...project.scenes];
+                                  next[idx] = {
+                                    ...sc,
+                                    durationSec: Number(e.target.value) || 4,
+                                  };
+                                  setProject({ ...project, scenes: next });
+                                }}
+                                className="studio-input tabular-nums w-12 px-2 py-1 text-center text-[11px]"
+                              />
+                              <span>sec</span>
+                            </div>
+                          </div>
+                          {project.scenes.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const next = project.scenes.filter((_, i) => i !== idx);
+                                setProject({ ...project, scenes: next });
+                              }}
+                              className="rounded p-1 text-zinc-500 hover:bg-white/[0.06] hover:text-rose-400"
+                              title="Remove scene"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid gap-2.5 sm:grid-cols-5">
+                          <input
+                            type="text"
+                            placeholder="On-screen overlay / stamp"
+                            value={sc.onScreenText}
+                            onChange={(e) => {
+                              const next = [...project.scenes];
+                              next[idx] = { ...sc, onScreenText: e.target.value };
+                              setProject({ ...project, scenes: next });
+                            }}
+                            className="studio-input px-2.5 py-1.5 text-xs sm:col-span-2"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Spoken voiceover line"
+                            value={sc.narration}
+                            onChange={(e) => {
+                              const next = [...project.scenes];
+                              next[idx] = { ...sc, narration: e.target.value };
+                              setProject({ ...project, scenes: next });
+                            }}
+                            className="studio-input px-2.5 py-1.5 text-xs sm:col-span-3"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="studio-card space-y-5 p-6">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">Instagram Caption & SEO</h3>
+                    <p className="text-xs text-zinc-400">
+                      Search-indexed caption, keywords & niche hashtags
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleOptimizeSeo}
+                    disabled={seoBusy}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-600 disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {seoBusy ? "Optimizing..." : "AI Optimize SEO"}
+                  </button>
+                </div>
+
+                <textarea
+                  rows={5}
+                  value={project.caption || ""}
+                  onChange={(e) => setProject({ ...project, caption: e.target.value })}
+                  className="studio-input w-full p-3 text-xs leading-relaxed"
+                />
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
+                      Hashtags (comma separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={(project.hashtags || []).join(", ")}
+                      onChange={(e) =>
+                        setProject({
+                          ...project,
+                          hashtags: e.target.value
+                            .split(",")
+                            .map((s) => s.trim().replace(/^#/, ""))
+                            .filter(Boolean),
+                        })
+                      }
+                      className="studio-input w-full px-3 py-2 text-xs text-zinc-200"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
+                      SEO Search Keywords
+                    </label>
+                    <input
+                      type="text"
+                      value={(project.seo_keywords || []).join(", ")}
+                      onChange={(e) =>
+                        setProject({
+                          ...project,
+                          seo_keywords: e.target.value
+                            .split(",")
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      className="studio-input w-full px-3 py-2 text-xs text-emerald-300"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Right Inspector (Audio & Voice / 9:16 Cover) */}
+          <div className="space-y-4 lg:col-span-4">
+            <div className="inline-flex w-full rounded-lg border border-white/[0.08] bg-[#111115] p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setRightTab("audio")}
+                className={`flex-1 rounded-md px-3 py-1.5 font-medium transition ${
+                  rightTab === "audio"
+                    ? "bg-white/[0.1] text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Voice & Music
+              </button>
+              <button
+                type="button"
+                onClick={() => setRightTab("cover")}
+                className={`flex-1 rounded-md px-3 py-1.5 font-medium transition ${
+                  rightTab === "cover"
+                    ? "bg-white/[0.1] text-white"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                9:16 Cover
+              </button>
+            </div>
+
+            {rightTab === "audio" ? (
+              <div className="space-y-4">
+                <div className="studio-card space-y-3 p-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                      <Mic className="h-3.5 w-3.5 text-rose-400" />
+                      AI Voiceover
+                    </h3>
+                    {project.voiceover_path && (
+                      <PillBadge tone="success">{project.voiceover_duration_sec}s</PillBadge>
+                    )}
+                  </div>
+                  <select
+                    value={voEngine}
+                    onChange={(e) =>
+                      setVoEngine(
+                        e.target.value as
+                          | "auto"
+                          | "gemini"
+                          | "elevenlabs"
+                          | "openai"
+                          | "local_sapi"
+                      )
+                    }
+                    className="studio-input w-full px-3 py-2 text-xs"
+                  >
+                    <option value="auto">Auto (Gemini Studio Voice → Neural)</option>
+                    <option value="gemini">Gemini Native Human Voice</option>
+                    <option value="elevenlabs">ElevenLabs</option>
+                    <option value="openai">OpenAI TTS</option>
+                    <option value="local_sapi">Local Offline TTS</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={handleGenerateVoiceover}
+                    disabled={voBusy}
+                    className="w-full rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-600 disabled:opacity-50"
+                  >
+                    {voBusy ? "Synthesizing..." : "Generate Per-Scene Voiceover"}
+                  </button>
+                  {project.voiceover_path && (
+                    <div className="rounded-lg border border-white/[0.06] bg-[#0C0C0F] p-2.5">
+                      <div className="mb-1.5 text-[11px] text-zinc-400">
+                        Engine: {project.voiceover_engine}
+                      </div>
+                      <audio
+                        controls
+                        src={`/api/media/${project.voiceover_path}`}
+                        className="h-8 w-full"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="studio-card space-y-3 p-5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                      <Music className="h-3.5 w-3.5 text-zinc-400" />
+                      Background Audio
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowRefForm(!showRefForm)}
+                      className="text-[11px] text-zinc-400 hover:text-white"
+                    >
+                      {showRefForm ? "Hide ref" : "+ IG Ref"}
+                    </button>
+                  </div>
+
+                  {project.audio_recommendation?.mood && (
+                    <div className="rounded-lg border border-white/[0.06] bg-[#0C0C0F] p-3 text-[11px]">
+                      <div className="font-medium text-zinc-200">
+                        Match: {project.audio_recommendation.mood} ·{" "}
+                        {project.audio_recommendation.bpmRange}
+                      </div>
+                      <p className="mt-1 text-zinc-500">
+                        {project.audio_recommendation.styleNotes}
+                      </p>
+                    </div>
+                  )}
+
+                  <select
+                    value={project.selected_audio_id || ""}
+                    onChange={(e) =>
+                      setProject({ ...project, selected_audio_id: e.target.value || null })
+                    }
+                    className="studio-input w-full px-3 py-2 text-xs"
+                  >
+                    <option value="">Auto background music / Voiceover only</option>
+                    {audioTracks.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title} ({t.source_type === "local_royalty_free" ? "MP3" : "IG Ref"})
+                      </option>
+                    ))}
+                  </select>
+
+                  <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-white/[0.12] bg-[#0C0C0F] px-3 py-2 text-xs font-medium text-zinc-300 transition hover:border-white/[0.24]">
+                    <Upload className="h-3.5 w-3.5" />
+                    Upload MP3 / WAV
+                    <input
+                      type="file"
+                      accept="audio/*"
+                      onChange={handleUploadAudio}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {showRefForm && (
+                    <form
+                      onSubmit={handleAddTrendingRef}
+                      className="space-y-2 border-t border-white/[0.06] pt-3"
+                    >
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          placeholder="Sound name"
+                          value={newAudioTitle}
+                          onChange={(e) => setNewAudioTitle(e.target.value)}
+                          className="studio-input w-1/2 px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="text"
+                          placeholder="IG audio link"
+                          value={newAudioRef}
+                          onChange={(e) => setNewAudioRef(e.target.value)}
+                          className="studio-input w-1/2 px-2.5 py-1.5 text-xs"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="w-full rounded-lg bg-[#17171C] py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+                      >
+                        Save Reference
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="studio-card space-y-3 p-5">
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-white">
+                  <ImageIcon className="h-3.5 w-3.5 text-zinc-400" />
+                  Cover Designer (1080×1920)
+                </h3>
+                <input
+                  type="text"
+                  placeholder="Cover headline"
+                  value={project.cover_config?.headline || ""}
+                  onChange={(e) =>
+                    setProject({
+                      ...project,
+                      cover_config: { ...project.cover_config, headline: e.target.value },
+                    })
+                  }
+                  className="studio-input w-full px-3 py-2 text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Subheadline"
+                  value={project.cover_config?.subheadline || ""}
+                  onChange={(e) =>
+                    setProject({
+                      ...project,
+                      cover_config: { ...project.cover_config, subheadline: e.target.value },
+                    })
+                  }
+                  className="studio-input w-full px-3 py-2 text-xs"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={project.cover_config?.template || "gradient_bold"}
+                    onChange={(e) =>
+                      setProject({
+                        ...project,
+                        cover_config: {
+                          ...project.cover_config,
+                          template: e.target.value as ReelProject["cover_config"]["template"],
+                        },
+                      })
+                    }
+                    className="studio-input px-2.5 py-2 text-xs"
+                  >
+                    <option value="gradient_bold">Gradient Bold</option>
+                    <option value="editorial_glass">Editorial Glass</option>
+                    <option value="neon_pulse">Neon Pulse</option>
+                  </select>
+                  <input
+                    type="color"
+                    value={project.cover_config?.accentColor || "#F43F5E"}
+                    onChange={(e) =>
+                      setProject({
+                        ...project,
+                        cover_config: { ...project.cover_config, accentColor: e.target.value },
+                      })
+                    }
+                    className="studio-input h-9 w-full cursor-pointer p-1"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleGenerateCover}
+                  disabled={coverBusy}
+                  className="w-full rounded-lg bg-rose-500 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-600 disabled:opacity-50"
+                >
+                  {coverBusy ? "Rendering Cover..." : "Render 1080×1920 Cover"}
+                </button>
+                {project.cover_path && (
+                  <div className="studio-stage-bg flex justify-center rounded-xl border border-white/[0.06] p-3">
+                    <img
+                      src={`/api/media/${project.cover_path}`}
+                      alt="Reel cover"
+                      className="aspect-[9/16] max-h-72 rounded-lg object-cover shadow-xl"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </AppShell>
+  );
+}

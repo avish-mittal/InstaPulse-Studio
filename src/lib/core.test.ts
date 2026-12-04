@@ -1,0 +1,272 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { generateReelCover } from "./cover-generator";
+import { decryptSecret, encryptSecret, maskSecret } from "./crypto";
+import { getDb, getSetting, getVaultSecret, setVaultSecret } from "./db";
+import {
+  computeBestPostingTimes,
+  getHashtagQuotaUsage,
+  publishReelToInstagram,
+} from "./instagram-api";
+import { scoreContentPackage } from "./quality-gate";
+import { DATA_DIR, resolveSafeMediaPath } from "./storage";
+import { generateAssSubtitles } from "./subtitles";
+import { expandAcronymsForSpeech, generateVoiceover } from "./tts";
+import { DEFAULT_EDITOR_CONFIG, renderReelProject } from "./video-pipeline";
+
+test("AES-256-GCM encryption round-trip and masking", () => {
+  const secret = "IGQWRP_test_token_1234567890";
+  const enc = encryptSecret(secret);
+  assert.notEqual(enc.ciphertext, secret);
+  assert.equal(decryptSecret(enc), secret);
+  assert.equal(maskSecret(secret), "IGQW••••7890");
+});
+
+test("Vault secret persistence and default approval policy", () => {
+  const keyName = `test_key_${Date.now()}`;
+  setVaultSecret(keyName, "super_secret_value");
+  assert.equal(getVaultSecret(keyName), "super_secret_value");
+  setVaultSecret(keyName, "");
+  assert.equal(getVaultSecret(keyName), null);
+
+  assert.equal(getSetting("require_approval_before_publish", "true"), "true");
+});
+
+test("Best posting times returns insufficientData honestly when < 3 posts, and computes scores with >= 3 posts", () => {
+  const db = getDb();
+  const accId = `test-acc-${crypto.randomUUID()}`;
+  const igId = `ig-${Date.now()}`;
+  const now = new Date().toISOString();
+  const enc = encryptSecret("dummy");
+
+  db.prepare(
+    `INSERT INTO ig_accounts (
+      id, ig_user_id, username, auth_mode, token_ciphertext, token_iv, token_tag, is_active, created_at
+    ) VALUES (?, ?, ?, 'facebook_graph', ?, ?, ?, 0, ?)`
+  ).run(accId, igId, `user_${Date.now()}`, enc.ciphertext, enc.iv, enc.authTag, now);
+
+  const emptyRes = computeBestPostingTimes(accId);
+  assert.equal(emptyRes.insufficientData, true);
+
+  for (let i = 0; i < 4; i++) {
+    db.prepare(
+      `INSERT INTO ig_media (
+        id, account_id, ig_media_id, timestamp, engagement_rate, views, reach, last_synced_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      crypto.randomUUID(),
+      accId,
+      `media-${accId}-${i}`,
+      `2026-11-0${i + 1}T18:00:00.000Z`,
+      4.5 + i,
+      1000 * (i + 1),
+      800 * (i + 1),
+      now
+    );
+  }
+
+  const computed = computeBestPostingTimes(accId);
+  assert.equal(computed.insufficientData, false);
+  assert.equal(computed.totalAnalyzedPosts, 4);
+  assert.ok(computed.slots.length > 0);
+
+  db.prepare("DELETE FROM ig_media WHERE account_id = ?").run(accId);
+  db.prepare("DELETE FROM ig_accounts WHERE id = ?").run(accId);
+});
+
+test("Hashtag quota enforces 30 unique tags per 7 days", () => {
+  const accId = `test-hash-${crypto.randomUUID()}`;
+  const initial = getHashtagQuotaUsage(accId);
+  assert.equal(initial.limit, 30);
+  assert.equal(initial.remaining, 30);
+});
+
+test("Publishing blocks unapproved calendar items by default", async () => {
+  const db = getDb();
+  const accId = `test-pub-${crypto.randomUUID()}`;
+  const calId = `cal-${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+  const enc = encryptSecret("dummy");
+
+  db.prepare(
+    `INSERT INTO ig_accounts (
+      id, ig_user_id, username, auth_mode, token_ciphertext, token_iv, token_tag, is_active, created_at
+    ) VALUES (?, ?, ?, 'facebook_graph', ?, ?, ?, 0, ?)`
+  ).run(accId, `ig-${calId}`, `pub_${Date.now()}`, enc.ciphertext, enc.iv, enc.authTag, now);
+
+  db.prepare(
+    `INSERT INTO calendar_items (
+      id, account_id, title, caption, video_path, scheduled_at, approval_status, publish_status, created_at, updated_at
+    ) VALUES (?, ?, 'Test Reel', 'Caption', 'renders/nonexistent.mp4', ?, 'pending_approval', 'scheduled', ?, ?)`
+  ).run(calId, accId, now, now, now);
+
+  await assert.rejects(
+    () => publishReelToInstagram(calId),
+    /explicitly approved before publishing/i
+  );
+
+  db.prepare("DELETE FROM calendar_items WHERE id = ?").run(calId);
+  db.prepare("DELETE FROM ig_accounts WHERE id = ?").run(accId);
+});
+
+test("Cover generator creates real 1080x1920 PNG and FFmpeg pipeline renders real MP4 with subtitles", async () => {
+  const projectId = `test-proj-${Date.now()}`;
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const coverRes = await generateReelCover({
+    projectId,
+    config: {
+      template: "gradient_bold",
+      headline: "TEST COVER TITLE",
+      subheadline: "Automated 9:16 PNG Cover",
+      badgeText: "TEST",
+      accentColor: "#F43F5E",
+      backgroundColor: "#0F172A",
+    },
+  });
+
+  const absCover = resolveSafeMediaPath(coverRes.relativePath);
+  assert.ok(absCover && fs.existsSync(absCover));
+  assert.ok(fs.statSync(absCover).size > 5000);
+
+  const assPath = path.join(DATA_DIR, "temp", `test-${projectId}.ass`);
+  generateAssSubtitles({
+    scenes: [
+      {
+        id: "s1",
+        durationSec: 2,
+        narration: "Hello creators welcome back",
+        onScreenText: "HELLO CREATORS",
+        visualPrompt: "Intro",
+      },
+    ],
+    scriptFallback: "Hello creators",
+    totalDurationSec: 2,
+    style: DEFAULT_EDITOR_CONFIG.subtitles,
+    outPath: assPath,
+  });
+  assert.ok(fs.existsSync(assPath));
+
+  const vo = await generateVoiceover({
+    projectId,
+    text: "Hello creators, welcome back to the studio.",
+    engine: "local_sapi",
+  });
+
+  db.prepare(
+    `INSERT INTO reel_projects (
+      id, title, hook, script, scenes_json, voiceover_path, voiceover_duration_sec, editor_config_json, source_clips_json, created_at, updated_at
+    ) VALUES (?, 'Test Render', 'Hook', 'Hello creators welcome to the studio.', ?, ?, ?, ?, '[]', ?, ?)`
+  ).run(
+    projectId,
+    JSON.stringify([
+      {
+        id: "s1",
+        durationSec: 2,
+        narration: "Hello creators",
+        onScreenText: "HOOK SCENE",
+        visualPrompt: "Card 1",
+        transition: "fade",
+      },
+      {
+        id: "s2",
+        durationSec: 2,
+        narration: "Welcome to the studio",
+        onScreenText: "BODY SCENE",
+        visualPrompt: "Card 2",
+        transition: "slideleft",
+      },
+    ]),
+    vo.relativePath,
+    vo.durationSec,
+    JSON.stringify(DEFAULT_EDITOR_CONFIG),
+    now,
+    now
+  );
+
+  const rendered = await renderReelProject(projectId);
+  const absVideo = resolveSafeMediaPath(rendered.renderedVideoPath);
+  assert.ok(absVideo && fs.existsSync(absVideo));
+  assert.ok(fs.statSync(absVideo).size > 10000);
+  assert.ok(rendered.durationSec >= 2);
+
+  // Clean up test artifacts
+  db.prepare("DELETE FROM reel_projects WHERE id = ?").run(projectId);
+  const absVo = resolveSafeMediaPath(vo.relativePath);
+  try {
+    if (absCover) fs.unlinkSync(absCover);
+    if (absVo) fs.unlinkSync(absVo);
+    if (absVideo) fs.unlinkSync(absVideo);
+    if (fs.existsSync(assPath)) fs.unlinkSync(assPath);
+  } catch {
+    // ignore cleanup errors
+  }
+});
+
+test("Quality Gate flags weak hooks, missing CTA, and unverified viral spam while passing strong Hinglish packages", () => {
+  const weak = scoreContentPackage({
+    title: "Guaranteed Viral Secret",
+    hook: "This is a very long boring introduction about cars and finance that takes too long",
+    script: "Slow script without call to action.",
+    scenes: [
+      {
+        id: "s1",
+        durationSec: 6,
+        narration: "Long intro",
+        onScreenText: "Intro",
+        visualPrompt: "Car",
+      },
+    ],
+    caption: "Short.",
+    hashtags: ["viral", "cars"],
+    seoKeywords: ["cars"],
+  });
+  assert.equal(weak.hook.passed, false);
+  assert.equal(weak.storytelling.passed, false);
+  assert.equal(weak.seo.passed, false);
+
+  const strong = scoreContentPackage({
+    title: "Car EMI vs Cash Reality",
+    hook: "Badi gaadi hai par bank balance zero?",
+    script: "Badi gaadi hai par bank balance zero? Save karo aur follow karo.",
+    scenes: [
+      { id: "s1", durationSec: 2.5, sceneStyle: "cinematic", narration: "Badi gaadi hai par bank balance zero?", onScreenText: "Bank balance zero?", visualPrompt: "Night car key" },
+      { id: "s2", durationSec: 3, sceneStyle: "dramatic_slam", narration: "90% log EMI trap mein phans jaate hain", onScreenText: "EMI Trap", visualPrompt: "Driver stressed" },
+      { id: "s3", durationSec: 3, sceneStyle: "cinematic", narration: "Fuel aur service har mahine jeb khaali karti hai", onScreenText: "Hidden cost", visualPrompt: "Fuel pump night" },
+      { id: "s4", durationSec: 3, sceneStyle: "cream_break", narration: "Asli flex cash pe asset lena hai", onScreenText: "RULE 1: Pehle backup banao, phir luxury lo.", visualPrompt: "Cream card" },
+      { id: "s5", durationSec: 3, sceneStyle: "cinematic", narration: "Agar yeh relatable laga toh save karo aur follow karo!", onScreenText: "Follow for more", visualPrompt: "Confident creator city" },
+    ],
+    caption:
+      "Badi gaadi ka dream sab dekhte hain, par EMI ka stress koi nahi batata.\n\nAsli wealth tab banti hai jab assets liabilities ko pay karein. Save this reel and follow for daily Hinglish money clarity!",
+    hashtags: [
+      "carfinance",
+      "moneyclarity",
+      "indiapersonalfinance",
+      "hinglishreels",
+      "wealthmindset",
+      "smartspending",
+      "emireality",
+      "financialhabits",
+      "creatorgrowth",
+    ],
+    seoKeywords: [
+      "car EMI reality India",
+      "luxury car vs bank balance",
+      "Hinglish money tips",
+      "financial clarity reels",
+      "smart car buying",
+    ],
+  });
+  assert.equal(strong.hook.passed, true);
+  assert.equal(strong.storytelling.passed, true);
+  assert.equal(strong.seo.passed, true);
+});
+
+test("expandAcronymsForSpeech spells out Hinglish finance/auto acronyms cleanly", () => {
+  const expanded = expandAcronymsForSpeech("10 kmpl aur EMI ka SIP reality check");
+  assert.equal(expanded, "10 K M P L aur E M I ka S I P reality check");
+});

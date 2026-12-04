@@ -1,0 +1,561 @@
+import crypto from "node:crypto";
+import { getDb, getSetting, getVaultSecret, logAudit } from "./db";
+import { computeBestPostingTimes, getActiveAccount } from "./instagram-api";
+import type { SceneItem, ViralIdea } from "./types";
+
+export interface AiProviderInfo {
+  provider: "gemini" | "openai";
+  apiKey: string;
+}
+
+export function resolveAiProvider(): AiProviderInfo {
+  const preferred = getSetting("preferred_ai_provider", "auto");
+  const geminiKey = getVaultSecret("gemini_api_key", "GEMINI_API_KEY");
+  const openaiKey = getVaultSecret("openai_api_key", "OPENAI_API_KEY");
+
+  if (preferred === "gemini" && geminiKey) return { provider: "gemini", apiKey: geminiKey };
+  if (preferred === "openai" && openaiKey) return { provider: "openai", apiKey: openaiKey };
+  if (geminiKey) return { provider: "gemini", apiKey: geminiKey };
+  if (openaiKey) return { provider: "openai", apiKey: openaiKey };
+
+  throw new Error(
+    "No AI API key configured. Add a Google Gemini API key or OpenAI API key in Settings to run AI strategy and script generation."
+  );
+}
+
+function isTransientAiError(status: number, message: string): boolean {
+  if ([429, 500, 502, 503, 504].includes(status)) return true;
+  const lower = message.toLowerCase();
+  return (
+    lower.includes("high demand") ||
+    lower.includes("overloaded") ||
+    lower.includes("try again later") ||
+    lower.includes("unavailable") ||
+    lower.includes("rate limit") ||
+    lower.includes("resource exhausted")
+  );
+}
+
+async function callGeminiWithFallback<T>(
+  apiKey: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ data: T; provider: string }> {
+  const configured = getSetting("gemini_model", "gemini-3.5-flash-lite") || "gemini-3.5-flash-lite";
+  const candidateModels = Array.from(
+    new Set([configured, "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-3.8-flash"])
+  );
+
+  let lastError = "Gemini API request failed";
+
+  for (const model of candidateModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+      apiKey
+    )}`;
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+            generationConfig: {
+              temperature: 0.7,
+              responseMimeType: "application/json",
+            },
+          }),
+        });
+
+        const json = (await res.json()) as Record<string, unknown>;
+        if (!res.ok) {
+          const errMsg =
+            ((json.error as Record<string, unknown>)?.message as string) ||
+            `Gemini API error (${res.status})`;
+          lastError = `${model}: ${errMsg}`;
+
+          // If model isn't available to this key, move immediately to next model
+          if (errMsg.toLowerCase().includes("no longer available") || res.status === 404) {
+            break;
+          }
+
+          if (isTransientAiError(res.status, errMsg) && attempt < 2) {
+            await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+            continue;
+          }
+          // Try next fallback model on transient error
+          if (isTransientAiError(res.status, errMsg)) {
+            break;
+          }
+          throw new Error(errMsg);
+        }
+
+        const candidates = json.candidates as Array<{
+          content?: { parts?: Array<{ text?: string }> };
+        }>;
+        const rawText = candidates?.[0]?.content?.parts?.[0]?.text || "";
+        return {
+          data: parseJsonSafely<T>(rawText),
+          provider: `gemini:${model}`,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        lastError = `${model}: ${msg}`;
+        if (!isTransientAiError(503, msg)) {
+          throw err;
+        }
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        }
+      }
+    }
+  }
+
+  throw new Error(lastError);
+}
+
+async function callOpenAiJson<T>(
+  apiKey: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<{ data: T; provider: string }> {
+  const model = "gpt-4o-mini";
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      temperature: 0.7,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+    }),
+  });
+
+  const json = (await res.json()) as Record<string, unknown>;
+  if (!res.ok) {
+    const errMsg =
+      ((json.error as Record<string, unknown>)?.message as string) ||
+      `OpenAI API error (${res.status})`;
+    throw new Error(errMsg);
+  }
+  const choices = json.choices as Array<{ message?: { content?: string } }>;
+  const rawText = choices?.[0]?.message?.content || "";
+  return {
+    data: parseJsonSafely<T>(rawText),
+    provider: `openai:${model}`,
+  };
+}
+
+async function callJsonLlm<T>(systemPrompt: string, userPrompt: string): Promise<{
+  data: T;
+  provider: string;
+}> {
+  const { provider, apiKey } = resolveAiProvider();
+  const openaiKey = getVaultSecret("openai_api_key", "OPENAI_API_KEY");
+
+  if (provider === "gemini") {
+    try {
+      return await callGeminiWithFallback<T>(apiKey, systemPrompt, userPrompt);
+    } catch (geminiErr) {
+      if (openaiKey) {
+        try {
+          return await callOpenAiJson<T>(openaiKey, systemPrompt, userPrompt);
+        } catch {
+          throw geminiErr;
+        }
+      }
+      throw geminiErr;
+    }
+  }
+
+  return await callOpenAiJson<T>(apiKey, systemPrompt, userPrompt);
+}
+
+function parseJsonSafely<T>(raw: string): T {
+  const cleaned = raw
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```$/i, "")
+    .trim();
+  return JSON.parse(cleaned) as T;
+}
+
+function buildAccountContext(accountId: string) {
+  const db = getDb();
+  const account = getActiveAccount();
+  if (!account || account.id !== accountId) {
+    throw new Error("Active Instagram account not found.");
+  }
+
+  const latestInsights = db
+    .prepare(
+      "SELECT * FROM ig_insights_snapshots WHERE account_id = ? ORDER BY created_at DESC LIMIT 1"
+    )
+    .get(accountId) as Record<string, unknown> | undefined;
+
+  const recentMedia = db
+    .prepare(
+      `SELECT caption, media_type, media_product_type, timestamp, like_count, comments_count,
+              views, reach, saved, shares, engagement_rate, avg_watch_time_ms
+       FROM ig_media WHERE account_id = ? ORDER BY timestamp DESC LIMIT 20`
+    )
+    .all(accountId) as Array<Record<string, unknown>>;
+
+  const competitors = db
+    .prepare(
+      `SELECT username, name, followers_count, avg_likes, avg_comments, engagement_rate, top_media_json
+       FROM competitors WHERE account_id = ? ORDER BY followers_count DESC LIMIT 10`
+    )
+    .all(accountId) as Array<Record<string, unknown>>;
+
+  const bestTimes = computeBestPostingTimes(accountId);
+
+  const rawNiche = account.niche?.trim() || "";
+  const cleanNiche =
+    rawNiche.length >= 4 && rawNiche.toLowerCase() !== account.username.toLowerCase()
+      ? rawNiche
+      : null;
+
+  return {
+    account: {
+      username: account.username,
+      name: account.name,
+      biography: account.biography,
+      niche: cleanNiche,
+      targetAudience: account.target_audience,
+      followersCount: account.followers_count,
+      followsCount: account.follows_count,
+      mediaCount: account.media_count,
+    },
+    latestInsights: latestInsights
+      ? {
+          reach28d: latestInsights.reach,
+          views28d: latestInsights.views,
+          accountsEngaged28d: latestInsights.accounts_engaged,
+          totalInteractions28d: latestInsights.total_interactions,
+          profileViews28d: latestInsights.profile_views,
+          demographics: latestInsights.demographics_json
+            ? JSON.parse(String(latestInsights.demographics_json))
+            : {},
+        }
+      : null,
+    recentMedia,
+    competitors: competitors.map((c) => ({
+      username: c.username,
+      followers: c.followers_count,
+      avgLikes: c.avg_likes,
+      avgComments: c.avg_comments,
+      engagementRate: c.engagement_rate,
+      sampleCaptions: c.top_media_json
+        ? (JSON.parse(String(c.top_media_json)) as Array<{ caption?: string }>)
+            .slice(0, 4)
+            .map((m) => (m.caption || "").slice(0, 140))
+        : [],
+    })),
+    computedBestPostingTimes: bestTimes,
+  };
+}
+
+export async function generateGrowthStrategy(accountId: string): Promise<{
+  id: string;
+  summary: string;
+  nicheAnalysis: string;
+  audienceInsights: string;
+  contentPillars: Array<{ name: string; description: string; targetRatioPct: number }>;
+  viralIdeas: ViralIdea[];
+  growthRecommendations: Array<{
+    priority: "high" | "medium";
+    area: string;
+    action: string;
+    expectedImpact: string;
+  }>;
+  feedbackLoopNotes: string;
+  aiProvider: string;
+}> {
+  const ctx = buildAccountContext(accountId);
+  const systemPrompt = `You are a senior Indian Instagram Reels Strategist & Growth Analyst.
+Strictly analyze ONLY the real Instagram account metrics, media captions, demographics, and competitor data provided.
+Never invent past metrics that were not provided. Never label ideas or content as "viral" without real supporting evidence.
+BAN ALL GENERIC CLICHÉS: Do NOT suggest tired hustle clichés like "9 to 5 job", "escape the matrix", "dropshipping", "rat race", or "grind in 2026". Focus on fresh, specific, relatable themes matching the creator's actual synced media (e.g. SUV/car ownership, lifestyle, city life, creator craft, smart everyday hacks) with concrete hooks and real storytelling value.
+Write all summaries, ideas, hooks, and recommendations in natural, expressive Hinglish (Roman Hindi + English).
+Return valid JSON matching this schema:
+{
+  "summary": "string (Hinglish)",
+  "nicheAnalysis": "string (Hinglish)",
+  "audienceInsights": "string (Hinglish)",
+  "contentPillars": [{"name": "string", "description": "string", "targetRatioPct": 30}],
+  "viralIdeas": [{
+    "title": "string (catchy Hinglish title)",
+    "topic": "string",
+    "hook": "string (scroll-stopping Hinglish <2s hook, 4-10 words)",
+    "angle": "string",
+    "format": "string (e.g. Story-Driven Motion GFX, Rule Breakdown, Hinglish Explainer)",
+    "whyItWorks": "string (grounded in audience relevance / retention logic, no unverified 'viral' claims)",
+    "targetEmotion": "string",
+    "estimatedRetentionDriver": "string"
+  }],
+  "growthRecommendations": [{"priority": "high" | "medium", "area": "string", "action": "string (Hinglish)", "expectedImpact": "string"}],
+  "feedbackLoopNotes": "string"
+}`;
+
+  const { data, provider } = await callJsonLlm<{
+    summary: string;
+    nicheAnalysis: string;
+    audienceInsights: string;
+    contentPillars: Array<{ name: string; description: string; targetRatioPct: number }>;
+    viralIdeas: ViralIdea[];
+    growthRecommendations: Array<{
+      priority: "high" | "medium";
+      area: string;
+      action: string;
+      expectedImpact: string;
+    }>;
+    feedbackLoopNotes: string;
+  }>(systemPrompt, `Account & Competitor Data:\n${JSON.stringify(ctx, null, 2)}`);
+
+  const id = crypto.randomUUID();
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO strategy_reports (
+      id, account_id, summary, niche_analysis, audience_insights,
+      content_pillars_json, viral_ideas_json, best_posting_times_json,
+      growth_recommendations_json, feedback_loop_notes, ai_provider, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    id,
+    accountId,
+    data.summary,
+    data.nicheAnalysis,
+    data.audienceInsights,
+    JSON.stringify(data.contentPillars || []),
+    JSON.stringify(data.viralIdeas || []),
+    JSON.stringify(ctx.computedBestPostingTimes),
+    JSON.stringify(data.growthRecommendations || []),
+    data.feedbackLoopNotes || "",
+    provider,
+    new Date().toISOString()
+  );
+
+  logAudit("strategy_generated", "strategy_report", id, { provider });
+  return { ...data, id, aiProvider: provider };
+}
+
+export async function generateFullReelPackage(input: {
+  accountId: string | null;
+  topic: string;
+  angle?: string;
+  durationSec?: number;
+  tone?: string;
+}): Promise<{
+  title: string;
+  hook: string;
+  script: string;
+  spokenScriptDevanagari?: string;
+  scenes: SceneItem[];
+  caption: string;
+  hashtags: string[];
+  seoKeywords: string[];
+  audioRecommendation: {
+    mood: string;
+    genre: string;
+    bpmRange: string;
+    styleNotes: string;
+    voiceoverStyle: string;
+  };
+  coverHeadline: string;
+  coverSubheadline: string;
+  provider: string;
+}> {
+  const ctx = input.accountId ? buildAccountContext(input.accountId) : null;
+  const targetSec = input.durationSec || 30;
+
+  const systemPrompt = `You are an elite Hinglish Instagram Reels producer, storyteller, and motion-graphics director.
+Write the spoken voiceover script, hook, on-screen stamps, and caption in natural, punchy, conversational **Hinglish** (Roman Hindi + everyday English).
+STRICT QUALITY RULES:
+1. Scene 1 MUST deliver a specific, fresh, scroll-stopping hook in <= 2.5 seconds (durationSec: 2 or 2.5, 4-10 words). BAN generic clichés ("9 to 5 job", "dropshipping", "rat race", "grind in 2026"). Give real, concrete insights or a specific relatable story!
+2. Create 6 fast-paced scenes (2.5s–4.0s each).
+3. Every single scene MUST have DIFFERENT, concrete 2-3 word modern Indian-context stockKeywords WITHOUT commas (e.g. "modern indian suv", "indian highway night", "smartphone finance app", "indian petrol pump"). NEVER use "vintage", "newspaper", "boat", or US/foreign references.
+4. Include exactly 1 "cream_break" scene whose stampText is strictly "KEY RULE" or "RULE 1" (never "RULE 3"!), and whose onScreenText matches its narration cleanly so screen text and voiceover stay 100% aligned.
+5. NEVER invent personal brand tags like "FOLLOW AVI" in on-screen text.
+6. The FINAL scene MUST have a clear spoken CTA (e.g. "Yeh reel save karo...", "Comment mein apna experience batao aur follow karo!").
+7. NEVER use unsubstantiated hype words like "viral" or "#viral" or "#trendingreels". Double-check exact spelling of every English and Hinglish word (STRESS, ONLY, ABHI — zero typos!). Caption must NOT end with a stray dot line.
+
+Return valid JSON matching:
+{
+  "title": "string",
+  "hook": "string (4-10 word Hinglish <2s hook matching Scene 1)",
+  "script": "string (exact concatenation of all scene narrations in Roman Hinglish ~${Math.round(targetSec * 2.3)} words)",
+  "spokenScriptDevanagari": "string (exact same script rewritten for native Indian TTS with natural dramatic pauses using '...' and '—' and '!' where emphasis belongs: Hindi words in Devanagari e.g. गाड़ी, भाई, पैसा and English words kept in English e.g. bank balance, EMI, kmpl, reel — NO extra commentary)",
+  "scenes": [
+    {
+      "id": "scene-1",
+      "durationSec": 2.5,
+      "sceneStyle": "cinematic" | "dramatic_slam" | "cream_break",
+      "seriesTag": "short 2-4 word red pill tag",
+      "stampText": "short badge/callout e.g. RULE 1 or 10:00 PM • REALITY",
+      "hudStats": [
+        {"label": "STAT1", "value": "VAL", "tone": "white"},
+        {"label": "STAT2", "value": "VAL", "tone": "blue"},
+        {"label": "STAT3", "value": "VAL", "tone": "red"}
+      ],
+      "narration": "exact Hinglish spoken line for this scene",
+      "onScreenText": "punchy 3-7 word Hinglish headline",
+      "visualPrompt": "concrete vertical scene description",
+      "stockKeywords": "2-3 unique English photography search words for this scene ONLY",
+      "transition": "zoomin" | "wipeup" | "slideleft" | "slideright" | "circleopen"
+    }
+  ],
+  "caption": "SEO-optimized Hinglish caption with strong first line, value summary, and Save/Share/Comment CTA",
+  "hashtags": ["9 to 12 targeted niche + India/Hinglish hashtags without # prefix, no generic viral spam"],
+  "seoKeywords": ["6 to 10 searchable Instagram SEO keywords"],
+  "audioRecommendation": {
+    "mood": "string",
+    "genre": "string",
+    "bpmRange": "118-124 BPM",
+    "styleNotes": "what kind of Instagram sound fits this pacing",
+    "voiceoverStyle": "Hinglish energetic storyteller"
+  },
+  "coverHeadline": "2-5 word punchy Hinglish Reel cover title",
+  "coverSubheadline": "short supporting Hinglish phrase"
+}`;
+
+  const userPrompt = JSON.stringify({
+    topic: input.topic,
+    angle: input.angle || "High-retention educational/storytelling Reel",
+    targetDurationSec: targetSec,
+    tone: input.tone || "Confident, crisp, modern creator",
+    accountContext: ctx,
+  });
+
+  const { data, provider } = await callJsonLlm<{
+    title: string;
+    hook: string;
+    script: string;
+    spokenScriptDevanagari?: string;
+    scenes: SceneItem[];
+    caption: string;
+    hashtags: string[];
+    seoKeywords: string[];
+    audioRecommendation: {
+      mood: string;
+      genre: string;
+      bpmRange: string;
+      styleNotes: string;
+      voiceoverStyle: string;
+    };
+    coverHeadline: string;
+    coverSubheadline: string;
+  }>(systemPrompt, userPrompt);
+
+  return { ...data, provider };
+}
+
+export async function optimizeSeoCaption(input: {
+  accountId: string | null;
+  draftCaption: string;
+  topic: string;
+}): Promise<{
+  optimizedCaption: string;
+  hashtags: string[];
+  seoKeywords: string[];
+  rationale: string;
+  provider: string;
+}> {
+  const ctx = input.accountId ? buildAccountContext(input.accountId) : null;
+  const systemPrompt = `You are an Instagram SEO & Copywriting specialist.
+Optimize the caption for Instagram Search (keywords in first 2 lines), Saves/Shares CTA, and clean readable formatting.
+Return valid JSON:
+{
+  "optimizedCaption": "string",
+  "hashtags": ["10-15 relevant tags without #"],
+  "seoKeywords": ["6-10 search keywords"],
+  "rationale": "string"
+}`;
+
+  const { data, provider } = await callJsonLlm<{
+    optimizedCaption: string;
+    hashtags: string[];
+    seoKeywords: string[];
+    rationale: string;
+  }>(
+    systemPrompt,
+    JSON.stringify({
+      topic: input.topic,
+      draftCaption: input.draftCaption,
+      niche: ctx?.account.niche,
+      biography: ctx?.account.biography,
+    })
+  );
+
+  return { ...data, provider };
+}
+
+export async function regenerateWeakReelSections(input: {
+  title: string;
+  hook: string;
+  script: string;
+  scenes: SceneItem[];
+  caption: string;
+  hashtags: string[];
+  seoKeywords: string[];
+  weakFeedback: string[];
+}): Promise<{
+  hook: string;
+  script: string;
+  spokenScriptDevanagari?: string;
+  scenes: SceneItem[];
+  caption: string;
+  hashtags: string[];
+  seoKeywords: string[];
+}> {
+  const systemPrompt = `You are a Senior Instagram Reels Quality Editor.
+Fix ONLY the quality issues reported below while preserving the core topic and natural Hinglish storytelling voice.
+Rules:
+- Opening hook & Scene 1 must be <= 2.5 seconds (durationSec: 2.5, 4-10 punchy Hinglish words).
+- 6 distinct scenes with unique stockKeywords per scene, 2.5-4.0s pacing, at least 1 "cream_break" card, and a strong spoken CTA in the final scene narration.
+- SEO caption with hook + value + CTA (no trailing dot), 6-10 seoKeywords, 9-12 relevant hashtags, NO unverified "viral" hype claims.
+Return valid JSON:
+{
+  "hook": "string",
+  "script": "string",
+  "spokenScriptDevanagari": "string (same script with Hindi words in Devanagari and English words in English for native voiceover)",
+  "scenes": [ ...same SceneItem schema... ],
+  "caption": "string",
+  "hashtags": ["..."],
+  "seoKeywords": ["..."]
+}`;
+
+  const { data } = await callJsonLlm<{
+    hook: string;
+    script: string;
+    spokenScriptDevanagari?: string;
+    scenes: SceneItem[];
+    caption: string;
+    hashtags: string[];
+    seoKeywords: string[];
+  }>(
+    systemPrompt,
+    JSON.stringify({
+      issuesToFix: input.weakFeedback,
+      currentDraft: {
+        title: input.title,
+        hook: input.hook,
+        script: input.script,
+        scenes: input.scenes,
+        caption: input.caption,
+        hashtags: input.hashtags,
+        seoKeywords: input.seoKeywords,
+      },
+    })
+  );
+
+  return data;
+}
