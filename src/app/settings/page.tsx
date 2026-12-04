@@ -36,6 +36,7 @@ export default function SettingsPage() {
   const [settings, setSettings] = useState({
     require_approval_before_publish: "true",
     auto_publish_approved: "false",
+    autopilot_auto_publish: "false",
     public_media_base_url: "",
     preferred_ai_provider: "auto",
     preferred_tts_provider: "auto",
@@ -592,6 +593,28 @@ export default function SettingsPage() {
                   setSettings((s) => ({
                     ...s,
                     auto_publish_approved: checked ? "true" : "false",
+                  }))
+                }
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-rose-500/20 bg-rose-500/[0.04] p-4">
+              <div>
+                <div className="text-xs font-medium text-white">
+                  24h Hands-Free Auto-Pilot Publish (Zero Manual Intervention)
+                </div>
+                <div className="mt-0.5 text-[11px] text-zinc-400">
+                  When Quality Gate scores &gt;= 75/100 and HTTPS Media Base URL is configured,
+                  Auto-Pilot posts automatically every 24h and learns from past analytics.
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={settings.autopilot_auto_publish === "true"}
+                onChange={(checked) =>
+                  setSettings((s) => ({
+                    ...s,
+                    autopilot_auto_publish: checked ? "true" : "false",
+                    auto_publish_approved: checked ? "true" : s.auto_publish_approved,
                   }))
                 }
               />

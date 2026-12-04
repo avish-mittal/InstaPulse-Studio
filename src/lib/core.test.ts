@@ -15,6 +15,7 @@ import { scoreContentPackage } from "./quality-gate";
 import { DATA_DIR, resolveSafeMediaPath } from "./storage";
 import { generateAssSubtitles } from "./subtitles";
 import { expandAcronymsForSpeech, generateVoiceover } from "./tts";
+import { getRecentLearningMemory } from "./learning-loop";
 import { DEFAULT_EDITOR_CONFIG, renderReelProject } from "./video-pipeline";
 
 test("AES-256-GCM encryption round-trip and masking", () => {
@@ -269,4 +270,28 @@ test("Quality Gate flags weak hooks, missing CTA, and unverified viral spam whil
 test("expandAcronymsForSpeech spells out Hinglish finance/auto acronyms cleanly", () => {
   const expanded = expandAcronymsForSpeech("10 kmpl aur EMI ka SIP reality check");
   assert.equal(expanded, "10 K M P L aur E M I ka S I P reality check");
+});
+
+test("reel_learnings stores post-mortem avoid rules for 24h loop", () => {
+  const db = getDb();
+  const id = `learn-${Date.now()}`;
+  const accId = `acc-learn-${Date.now()}`;
+  db.prepare(
+    `INSERT INTO reel_learnings (
+      id, account_id, ig_media_id, title, views, saved, engagement_rate,
+      what_worked, avoid_next_time_json, next_reel_directives, created_at
+    ) VALUES (?, ?, 'ig_123', 'SUV Mileage Reality', 1420, 48, 6.4,
+      'Strong first 2s question hook', ?, 'Add concrete rupee breakdown in scene 3', ?)`
+  ).run(
+    id,
+    accId,
+    JSON.stringify(["Avoid slow intro >2.5s", "Avoid generic CTA"]),
+    new Date().toISOString()
+  );
+
+  const memory = getRecentLearningMemory(accId, 5);
+  assert.equal(memory.length, 1);
+  assert.equal(memory[0].avoidNextTime.length, 2);
+  assert.equal(memory[0].avoidNextTime[0], "Avoid slow intro >2.5s");
+  db.prepare("DELETE FROM reel_learnings WHERE id = ?").run(id);
 });

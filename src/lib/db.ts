@@ -252,6 +252,28 @@ function initSchema(db: DatabaseSync): void {
   addColumnIfMissing("reel_projects", "quality_report_json TEXT");
   addColumnIfMissing("calendar_items", "quality_score INTEGER DEFAULT 0");
   addColumnIfMissing("calendar_items", "quality_report_json TEXT");
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS reel_learnings (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      ig_media_id TEXT,
+      calendar_item_id TEXT,
+      title TEXT,
+      topic TEXT,
+      hook_used TEXT,
+      views INTEGER DEFAULT 0,
+      reach INTEGER DEFAULT 0,
+      saved INTEGER DEFAULT 0,
+      shares INTEGER DEFAULT 0,
+      avg_watch_time_ms INTEGER DEFAULT 0,
+      engagement_rate REAL DEFAULT 0,
+      what_worked TEXT NOT NULL,
+      avoid_next_time_json TEXT NOT NULL,
+      next_reel_directives TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+  `);
 }
 
 function seedDefaults(db: DatabaseSync): void {
@@ -259,6 +281,7 @@ function seedDefaults(db: DatabaseSync): void {
   const defaults: Record<string, string> = {
     require_approval_before_publish: "true",
     auto_publish_approved: "false",
+    autopilot_auto_publish: "false",
     autopilot_enabled: "true",
     autopilot_interval_hours: "24",
     autopilot_target_queue: "2",

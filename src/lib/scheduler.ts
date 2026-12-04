@@ -34,8 +34,10 @@ export async function runScheduledPublishTick(): Promise<void> {
     const now = Date.now();
     const nowIso = new Date(now).toISOString();
 
-    // 1. Auto-publish ONLY items explicitly approved by the user (if auto_publish_approved is enabled)
-    const autoPublishApproved = getSetting("auto_publish_approved", "false") === "true";
+    // 1. Auto-publish approved due items when either auto_publish_approved OR hands-free autopilot_auto_publish is enabled
+    const autoPublishApproved =
+      getSetting("auto_publish_approved", "false") === "true" ||
+      getSetting("autopilot_auto_publish", "false") === "true";
     if (autoPublishApproved) {
       const dueItems = db
         .prepare(
@@ -73,7 +75,7 @@ export async function runScheduledPublishTick(): Promise<void> {
         await syncAccountAnalytics(activeAccount.id).catch(() => {});
       }
 
-      // 3. Recurring AI Auto-Pilot (generates, renders, and queues Reels for approval automatically)
+      // 3. Recurring 24h AI Auto-Pilot (waits 24h after last run/publish, audits past analytics, produces & publishes next Reel)
       const ap = getAutopilotStatus();
       if (ap.enabled && !ap.running) {
         const queuedCount = (
@@ -85,10 +87,22 @@ export async function runScheduledPublishTick(): Promise<void> {
             .get(activeAccount.id) as { c: number }
         ).c;
 
-        const lastRunMs = ap.lastRunAt ? new Date(ap.lastRunAt).getTime() : 0;
-        const intervalDue = now - lastRunMs >= ap.intervalHours * 3600 * 1000;
+        const lastPublishedRow = db
+          .prepare(
+            `SELECT published_at FROM calendar_items
+             WHERE account_id = ? AND publish_status = 'published' AND published_at IS NOT NULL
+             ORDER BY published_at DESC LIMIT 1`
+          )
+          .get(activeAccount.id) as { published_at: string } | undefined;
 
-        if (queuedCount < ap.targetQueue && intervalDue) {
+        const lastRunMs = ap.lastRunAt ? new Date(ap.lastRunAt).getTime() : 0;
+        const lastPubMs = lastPublishedRow?.published_at
+          ? new Date(lastPublishedRow.published_at).getTime()
+          : 0;
+        const latestActivityMs = Math.max(lastRunMs, lastPubMs);
+        const intervalDue = now - latestActivityMs >= ap.intervalHours * 3600 * 1000;
+
+        if ((ap.autoPublish || queuedCount < ap.targetQueue) && intervalDue) {
           await runAutopilotCycle().catch(() => {});
         }
       }

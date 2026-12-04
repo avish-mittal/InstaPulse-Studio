@@ -10,8 +10,10 @@ import { getDb, getSetting, logAudit, setSetting } from "./db";
 import {
   computeBestPostingTimes,
   getActiveAccount,
+  publishReelToInstagram,
   syncAccountAnalytics,
 } from "./instagram-api";
+import { analyzePastReelsAndExtractLearnings } from "./learning-loop";
 import { evaluateProjectQuality, scoreContentPackage } from "./quality-gate";
 import { generateVoiceover } from "./tts";
 import type { QualityReport, SceneItem } from "./types";
@@ -23,6 +25,7 @@ declare global {
 
 export interface AutopilotStatus {
   enabled: boolean;
+  autoPublish: boolean;
   running: boolean;
   intervalHours: number;
   targetQueue: number;
@@ -35,6 +38,7 @@ export interface AutopilotStatus {
 export function getAutopilotStatus(): AutopilotStatus {
   return {
     enabled: getSetting("autopilot_enabled", "true") === "true",
+    autoPublish: getSetting("autopilot_auto_publish", "false") === "true",
     running: Boolean(globalThis.__instapulseAutopilotRunning),
     intervalHours: Number(getSetting("autopilot_interval_hours", "24")) || 24,
     targetQueue: Number(getSetting("autopilot_target_queue", "2")) || 2,
@@ -107,10 +111,13 @@ export async function runAutopilotCycle(): Promise<{
   };
 
   try {
-    setStep("1/8 Syncing real Instagram profile, insights & media");
+    setStep("1/9 Syncing 24h Instagram Reel analytics & metrics");
     await syncAccountAnalytics(account.id);
 
-    setStep("2/8 Analyzing performance & selecting high-retention topic");
+    setStep("2/9 Extracting what NOT to repeat from past Reel performance");
+    await analyzePastReelsAndExtractLearnings(account.id).catch(() => null);
+
+    setStep("3/9 Planning improved Reel topic from past learnings");
     const strategy = await generateGrowthStrategy(account.id);
 
     const db = getDb();
@@ -291,12 +298,20 @@ export async function runAutopilotCycle(): Promise<{
       });
     }
 
+    const handsFreeAutoPublish = getSetting("autopilot_auto_publish", "false") === "true";
+    const publicMediaBase = getSetting("public_media_base_url", "").trim();
+    const canAutoApprove = handsFreeAutoPublish && qualityReport.overallScore >= 75;
+    const approvalStatus = canAutoApprove ? "approved" : "pending_approval";
+
     setStep(
-      `8/8 Quality Score ${qualityReport.overallScore}/100 — Scheduling for approval`
+      canAutoApprove
+        ? `8/9 Quality Score ${qualityReport.overallScore}/100 — Auto-approved for publishing`
+        : `8/9 Quality Score ${qualityReport.overallScore}/100 — Scheduling for approval`
     );
     const bestSlot = pickNextBestScheduleIso(account.id);
     const calendarItemId = crypto.randomUUID();
     const calNow = new Date().toISOString();
+    const effectiveScheduleAt = canAutoApprove ? calNow : bestSlot.scheduledAt;
 
     db.prepare(
       `INSERT INTO calendar_items (
@@ -304,7 +319,7 @@ export async function runAutopilotCycle(): Promise<{
         video_path, cover_path, scheduled_at, best_time_score, best_time_reason,
         quality_score, quality_report_json,
         approval_status, publish_status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', 'scheduled', ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)`
     ).run(
       calendarItemId,
       account.id,
@@ -314,35 +329,59 @@ export async function runAutopilotCycle(): Promise<{
       JSON.stringify(pkg.hashtags || []),
       renderOut.renderedVideoPath,
       coverRes.relativePath,
-      bestSlot.scheduledAt,
+      effectiveScheduleAt,
       bestSlot.score,
       bestSlot.reason,
       qualityReport.overallScore,
       JSON.stringify(qualityReport),
+      approvalStatus,
       calNow,
       calNow
     );
+
+    let publishedNow = false;
+    let publishNote = "";
+    if (canAutoApprove) {
+      if (publicMediaBase.startsWith("https://")) {
+        setStep("9/9 Publishing improved Reel directly to Instagram (24h loop)");
+        try {
+          await publishReelToInstagram(calendarItemId);
+          publishedNow = true;
+        } catch (pubErr) {
+          publishNote = pubErr instanceof Error ? pubErr.message : String(pubErr);
+        }
+      } else {
+        publishNote =
+          "Approved automatically, but Public HTTPS Media Base URL is not set in Connections (Policy & Defaults) so Instagram cannot fetch the video yet.";
+      }
+    }
 
     setSetting("autopilot_last_run_at", calNow);
     setSetting("autopilot_last_status", "completed");
     setSetting(
       "autopilot_last_step",
-      `Queued "${pkg.title}" (QC ${qualityReport.overallScore}/100) for approval`
+      publishedNow
+        ? `Published "${pkg.title}" (QC ${qualityReport.overallScore}/100) — waiting 24h to analyze results`
+        : canAutoApprove
+        ? `Auto-approved "${pkg.title}" (QC ${qualityReport.overallScore}/100)`
+        : `Queued "${pkg.title}" (QC ${qualityReport.overallScore}/100) for approval`
     );
-    setSetting("autopilot_last_error", "");
+    setSetting("autopilot_last_error", publishNote);
 
     logAudit("autopilot_cycle_completed", "calendar_item", calendarItemId, {
       projectId,
       title: pkg.title,
       qualityScore: qualityReport.overallScore,
       regeneratedSections,
+      handsFreeAutoPublish,
+      publishedNow,
     });
 
     return {
       projectId,
       calendarItemId,
       title: pkg.title,
-      scheduledAt: bestSlot.scheduledAt,
+      scheduledAt: effectiveScheduleAt,
       qualityReport,
     };
   } catch (err) {

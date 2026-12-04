@@ -99,6 +99,17 @@ interface DashboardData {
     approved: number;
     published: number;
   };
+  learnings?: Array<{
+    id: string;
+    title: string;
+    views: number;
+    saved: number;
+    engagementRate: number;
+    whatWorked: string;
+    avoidNextTime: string[];
+    nextReelDirectives: string;
+    createdAt: string;
+  }>;
 }
 
 export default function CommandCenterPage() {
@@ -109,6 +120,7 @@ export default function CommandCenterPage() {
   const [ideaBusyTitle, setIdeaBusyTitle] = useState<string | null>(null);
   const [autopilot, setAutopilot] = useState<{
     enabled: boolean;
+    autoPublish: boolean;
     running: boolean;
     intervalHours: number;
     targetQueue: number;
@@ -182,6 +194,18 @@ export default function CommandCenterPage() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "update_config", enabled }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      setAutopilot(json.autopilot);
+    }
+  };
+
+  const handleToggleAutoPublish = async (autoPublish: boolean) => {
+    const res = await fetch("/api/autopilot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "update_config", autoPublish }),
     });
     if (res.ok) {
       const json = await res.json();
@@ -381,7 +405,17 @@ export default function CommandCenterPage() {
                     label="Toggle 24/7 Automation"
                   />
                   <span className="text-xs text-zinc-400">
-                    24/7 Schedule {autopilot?.enabled ? "Active" : "Paused"}
+                    24h Loop {autopilot?.enabled ? "Active" : "Paused"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 border-l border-white/[0.08] pl-3">
+                  <ToggleSwitch
+                    checked={Boolean(autopilot?.autoPublish)}
+                    onChange={handleToggleAutoPublish}
+                    label="Toggle Hands-Free Auto-Publish"
+                  />
+                  <span className="text-xs text-zinc-400">
+                    Hands-Free Auto-Post {autopilot?.autoPublish ? "ON" : "OFF"}
                   </span>
                 </div>
               </div>
@@ -568,6 +602,60 @@ export default function CommandCenterPage() {
                         ))}
                       </div>
                     </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 24h Self-Learning Post-Mortem Memory */}
+              <div className="studio-card p-6">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white">
+                      24h Self-Learning Memory
+                    </h2>
+                    <p className="mt-0.5 text-xs text-zinc-400">
+                      Past Reel metrics analyzed automatically after 24h — guides what NOT to
+                      repeat next
+                    </p>
+                  </div>
+                  <PillBadge tone={data.learnings?.length ? "success" : "neutral"}>
+                    {data.learnings?.length || 0} logged
+                  </PillBadge>
+                </div>
+
+                {!data.learnings?.length ? (
+                  <p className="mt-4 text-xs text-zinc-500">
+                    No post-mortem learnings logged yet. Auto-Pilot records insights automatically
+                    before generating each new 24h Reel.
+                  </p>
+                ) : (
+                  <div className="mt-4 space-y-3">
+                    {data.learnings.slice(0, 3).map((l) => (
+                      <div key={l.id} className="studio-card-elevated space-y-2 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-white">{l.title}</span>
+                          <span className="tabular-nums text-[11px] text-zinc-400">
+                            {l.views.toLocaleString()} views · {l.saved} saves · {l.engagementRate}% eng
+                          </span>
+                        </div>
+                        <p className="text-xs text-zinc-300">{l.whatWorked}</p>
+                        {l.avoidNextTime?.length > 0 && (
+                          <div className="rounded-lg border border-rose-500/20 bg-rose-500/[0.06] p-2.5">
+                            <div className="text-[10px] font-semibold uppercase tracking-wider text-rose-300">
+                              Avoid Next Reel
+                            </div>
+                            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] text-zinc-300">
+                              {l.avoidNextTime.map((rule, idx) => (
+                                <li key={idx}>{rule}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                        <div className="text-[11px] text-emerald-300/90">
+                          Next Directive: {l.nextReelDirectives}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>

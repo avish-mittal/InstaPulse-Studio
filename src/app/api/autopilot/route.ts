@@ -14,6 +14,7 @@ export async function POST(req: NextRequest) {
     const body = (await req.json().catch(() => ({}))) as {
       action?: "run_now" | "update_config";
       enabled?: boolean;
+      autoPublish?: boolean;
       intervalHours?: number;
       targetQueue?: number;
     };
@@ -21,6 +22,12 @@ export async function POST(req: NextRequest) {
     if (body.action === "update_config") {
       if (typeof body.enabled === "boolean") {
         setSetting("autopilot_enabled", body.enabled ? "true" : "false");
+      }
+      if (typeof body.autoPublish === "boolean") {
+        setSetting("autopilot_auto_publish", body.autoPublish ? "true" : "false");
+        if (body.autoPublish) {
+          setSetting("auto_publish_approved", "true");
+        }
       }
       if (typeof body.intervalHours === "number" && body.intervalHours >= 1) {
         setSetting("autopilot_interval_hours", String(Math.round(body.intervalHours)));

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, getSetting } from "@/lib/db";
 import { computeBestPostingTimes, getActiveAccount } from "@/lib/instagram-api";
+import { getRecentLearningMemory } from "@/lib/learning-loop";
 import { ensureSchedulerStarted } from "@/lib/scheduler";
 
 export async function GET() {
@@ -96,6 +97,7 @@ export async function GET() {
       published: calendarRows.filter((r) => r.publish_status === "published").length,
     },
     auditLogs,
+    learnings: getRecentLearningMemory(account.id, 5),
     requireApproval: getSetting("require_approval_before_publish", "true") !== "false",
   });
 }

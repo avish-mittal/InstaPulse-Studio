@@ -1,0 +1,8 @@
+node_modules
+.next
+.test-dist
+data
+.env
+.env.local
+.git
+*.log

@@ -153,7 +153,7 @@ async function callOpenAiJson<T>(
   };
 }
 
-async function callJsonLlm<T>(systemPrompt: string, userPrompt: string): Promise<{
+export async function callJsonLlm<T>(systemPrompt: string, userPrompt: string): Promise<{
   data: T;
   provider: string;
 }> {
@@ -218,6 +218,39 @@ function buildAccountContext(accountId: string) {
 
   const bestTimes = computeBestPostingTimes(accountId);
 
+  const learnings = db
+    .prepare(
+      `SELECT title, views, reach, saved, shares, avg_watch_time_ms, engagement_rate,
+              what_worked, avoid_next_time_json, next_reel_directives, created_at
+       FROM reel_learnings
+       WHERE account_id = ?
+       ORDER BY created_at DESC
+       LIMIT 5`
+    )
+    .all(accountId) as Array<Record<string, unknown>>;
+
+  const pastReelLearnings = learnings.map((l) => {
+    let avoidNextTime: string[] = [];
+    try {
+      avoidNextTime = JSON.parse(String(l.avoid_next_time_json || "[]"));
+    } catch {
+      avoidNextTime = [];
+    }
+    return {
+      title: l.title,
+      views: l.views,
+      saved: l.saved,
+      avgWatchTimeSec:
+        Number(l.avg_watch_time_ms || 0) > 0
+          ? Number((Number(l.avg_watch_time_ms) / 1000).toFixed(1))
+          : 0,
+      engagementRate: l.engagement_rate,
+      whatWorked: l.what_worked,
+      avoidNextTime,
+      nextReelDirectives: l.next_reel_directives,
+    };
+  });
+
   const rawNiche = account.niche?.trim() || "";
   const cleanNiche =
     rawNiche.length >= 4 && rawNiche.toLowerCase() !== account.username.toLowerCase()
@@ -261,6 +294,7 @@ function buildAccountContext(accountId: string) {
         : [],
     })),
     computedBestPostingTimes: bestTimes,
+    pastReelLearnings,
   };
 }
 
@@ -282,7 +316,8 @@ export async function generateGrowthStrategy(accountId: string): Promise<{
 }> {
   const ctx = buildAccountContext(accountId);
   const systemPrompt = `You are a senior Indian Instagram Reels Strategist & Growth Analyst.
-Strictly analyze ONLY the real Instagram account metrics, media captions, demographics, and competitor data provided.
+Strictly analyze ONLY the real Instagram account metrics, media captions, demographics, pastReelLearnings, and competitor data provided.
+CRITICAL SELF-IMPROVEMENT RULE: Read 'pastReelLearnings' carefully. STRICTLY AVOID any topic, weak hook pattern, pacing mistake, or CTA listed in 'avoidNextTime', and directly apply 'nextReelDirectives' so every new Reel improves over the last 24h post.
 Never invent past metrics that were not provided. Never label ideas or content as "viral" without real supporting evidence.
 BAN ALL GENERIC CLICHÉS: Do NOT suggest tired hustle clichés like "9 to 5 job", "escape the matrix", "dropshipping", "rat race", or "grind in 2026". Focus on fresh, specific, relatable themes matching the creator's actual synced media (e.g. SUV/car ownership, lifestyle, city life, creator craft, smart everyday hacks) with concrete hooks and real storytelling value.
 Write all summaries, ideas, hooks, and recommendations in natural, expressive Hinglish (Roman Hindi + English).
@@ -381,6 +416,7 @@ export async function generateFullReelPackage(input: {
 Write the spoken voiceover script, hook, on-screen stamps, and caption in natural, punchy, conversational **Hinglish** (Roman Hindi + everyday English).
 STRICT QUALITY RULES:
 1. Scene 1 MUST deliver a specific, fresh, scroll-stopping hook in <= 2.5 seconds (durationSec: 2 or 2.5, 4-10 words). BAN generic clichés ("9 to 5 job", "dropshipping", "rat race", "grind in 2026"). Give real, concrete insights or a specific relatable story!
+1b. CHECK 'accountContext.pastReelLearnings': NEVER repeat any hook style, topic angle, or mistake listed in 'avoidNextTime' ("kya nahi karna"), and explicitly apply 'nextReelDirectives' to beat previous watch time and saves!
 2. Create 6 fast-paced scenes (2.5s–4.0s each).
 3. Every single scene MUST have DIFFERENT, concrete 2-3 word modern Indian-context stockKeywords WITHOUT commas (e.g. "modern indian suv", "indian highway night", "smartphone finance app", "indian petrol pump"). NEVER use "vintage", "newspaper", "boat", or US/foreign references.
 4. Include exactly 1 "cream_break" scene whose stampText is strictly "KEY RULE" or "RULE 1" (never "RULE 3"!), and whose onScreenText matches its narration cleanly so screen text and voiceover stay 100% aligned.
