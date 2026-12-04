@@ -1,11 +1,15 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, logAudit } from "@/lib/db";
-import { computeBestPostingTimes, getActiveAccount } from "@/lib/instagram-api";
+import {
+  computeBestPostingTimes,
+  ensureAccountBootstrappedFromEnv,
+  getActiveAccount,
+} from "@/lib/instagram-api";
 
 export async function GET() {
   const db = getDb();
-  const account = getActiveAccount();
+  const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
   const rows = account
     ? (db
         .prepare("SELECT * FROM calendar_items WHERE account_id = ? ORDER BY scheduled_at ASC")
@@ -28,7 +32,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const account = getActiveAccount();
+    const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
     if (!account) {
       return NextResponse.json(
         { error: "Connect your Instagram account before scheduling Reels." },

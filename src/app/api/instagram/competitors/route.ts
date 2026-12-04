@@ -1,10 +1,14 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, logAudit } from "@/lib/db";
-import { analyzeCompetitor, getActiveAccount } from "@/lib/instagram-api";
+import {
+  analyzeCompetitor,
+  ensureAccountBootstrappedFromEnv,
+  getActiveAccount,
+} from "@/lib/instagram-api";
 
 export async function GET() {
-  const account = getActiveAccount();
+  const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
   if (!account) {
     return NextResponse.json({ competitors: [], connected: false });
   }
@@ -24,7 +28,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const account = getActiveAccount();
+    const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
     if (!account) {
       return NextResponse.json(
         { error: "Connect your Instagram account first." },

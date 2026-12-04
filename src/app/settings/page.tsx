@@ -61,6 +61,8 @@ export default function SettingsPage() {
 
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [isVercelHost, setIsVercelHost] = useState(false);
+  const [hasIgEnv, setHasIgEnv] = useState(false);
+  const [envBootstrapError, setEnvBootstrapError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadAll = async () => {
@@ -85,6 +87,8 @@ export default function SettingsPage() {
     if (hRes.ok) {
       const hData = await hRes.json();
       setIsVercelHost(Boolean(hData.isVercel));
+      setHasIgEnv(Boolean(hData.hasIgEnv));
+      setEnvBootstrapError(hData.envBootstrapError || null);
     }
   };
 
@@ -298,8 +302,14 @@ export default function SettingsPage() {
 
       {isVercelHost && (
         <StatusAlert
-          type="err"
-          message="Vercel Serverless runs each API route in isolated ephemeral /tmp storage without shared SQLite or FFmpeg. For permanent account storage, 24h auto-learning, and FFmpeg Reels rendering, deploy this repo on Render (via render.yaml) or Railway (via Dockerfile) with persistent /app/data disk — or set IG_ACCESS_TOKEN + GEMINI_API_KEY in Vercel Environment Variables."
+          type={envBootstrapError ? "err" : hasIgEnv && connectedAccount ? "ok" : "err"}
+          message={
+            envBootstrapError
+              ? `Vercel IG_ACCESS_TOKEN failed: ${envBootstrapError}`
+              : hasIgEnv && connectedAccount
+              ? `Vercel Env Vars active (@${connectedAccount.username} connected). Note: Vercel serverless still uses ephemeral /tmp without FFmpeg; deploy via Render (render.yaml) or Railway (Dockerfile) for 24h FFmpeg video renders.`
+              : "Vercel Serverless runs each API route in isolated ephemeral /tmp storage without shared SQLite or FFmpeg. Redeploy after setting IG_ACCESS_TOKEN + GEMINI_API_KEY in Vercel Environment Variables, or deploy via Render (render.yaml) / Railway (Dockerfile) for full 24h FFmpeg Reels automation."
+          }
         />
       )}
 

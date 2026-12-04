@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb } from "@/lib/db";
 import {
+  ensureAccountBootstrappedFromEnv,
   getActiveAccount,
   getHashtagQuotaUsage,
   searchOfficialHashtag,
 } from "@/lib/instagram-api";
 
 export async function GET() {
-  const account = getActiveAccount();
+  const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
   if (!account) {
     return NextResponse.json({ queries: [], quota: null, connected: false });
   }
@@ -31,7 +32,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const account = getActiveAccount();
+    const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
     if (!account) {
       return NextResponse.json(
         { error: "Connect your Instagram account first." },

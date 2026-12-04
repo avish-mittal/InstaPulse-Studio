@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { generateGrowthStrategy } from "@/lib/ai-engine";
 import { getDb } from "@/lib/db";
-import { getActiveAccount } from "@/lib/instagram-api";
+import { ensureAccountBootstrappedFromEnv, getActiveAccount } from "@/lib/instagram-api";
 
 export async function GET() {
-  const account = getActiveAccount();
+  const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
   if (!account) {
     return NextResponse.json({ reports: [] });
   }
@@ -25,7 +25,7 @@ export async function GET() {
 
 export async function POST() {
   try {
-    const account = getActiveAccount();
+    const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
     if (!account) {
       return NextResponse.json(
         { error: "Connect your Instagram account first so AI strategy is grounded in real data." },

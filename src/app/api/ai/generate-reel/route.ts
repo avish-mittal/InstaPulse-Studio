@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { generateFullReelPackage } from "@/lib/ai-engine";
 import { getDb, logAudit } from "@/lib/db";
-import { getActiveAccount } from "@/lib/instagram-api";
+import { ensureAccountBootstrappedFromEnv, getActiveAccount } from "@/lib/instagram-api";
 import { DEFAULT_EDITOR_CONFIG } from "@/lib/video-pipeline";
 
 export async function POST(req: NextRequest) {
@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Topic is required." }, { status: 400 });
     }
 
-    const account = getActiveAccount();
+    const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
     const pkg = await generateFullReelPackage({
       accountId: account?.id || null,
       topic: body.topic.trim(),

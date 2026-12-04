@@ -9,6 +9,7 @@ import { generateReelCover } from "./cover-generator";
 import { getDb, getSetting, logAudit, setSetting } from "./db";
 import {
   computeBestPostingTimes,
+  ensureAccountBootstrappedFromEnv,
   getActiveAccount,
   publishReelToInstagram,
   syncAccountAnalytics,
@@ -96,7 +97,7 @@ export async function runAutopilotCycle(): Promise<{
     throw new Error("Auto-Pilot is already running a production cycle.");
   }
 
-  const account = getActiveAccount();
+  const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
   if (!account) {
     throw new Error("Connect your Instagram account in Settings before running Auto-Pilot.");
   }

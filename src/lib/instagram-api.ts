@@ -583,8 +583,17 @@ export async function ensureAccountBootstrappedFromEnv(): Promise<IgAccountSumma
     if (accounts[0]) {
       await syncAccountAnalytics(accounts[0].id).catch(() => {});
     }
+    getDb()
+      .prepare("DELETE FROM app_settings WHERE key = 'env_bootstrap_error'")
+      .run();
     return getActiveAccount();
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    getDb()
+      .prepare(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES ('env_bootstrap_error', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
+      )
+      .run(msg, new Date().toISOString());
     return null;
   }
 }

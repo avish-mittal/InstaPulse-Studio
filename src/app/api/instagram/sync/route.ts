@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
-import { getActiveAccount, syncAccountAnalytics } from "@/lib/instagram-api";
+import {
+  ensureAccountBootstrappedFromEnv,
+  getActiveAccount,
+  syncAccountAnalytics,
+} from "@/lib/instagram-api";
 
 export async function POST() {
   try {
-    const account = getActiveAccount();
+    const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
     if (!account) {
       return NextResponse.json(
         { error: "Connect your Instagram account first via Settings." },
