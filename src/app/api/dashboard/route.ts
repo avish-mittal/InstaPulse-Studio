@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import { getDb, getSetting } from "@/lib/db";
-import { computeBestPostingTimes, getActiveAccount } from "@/lib/instagram-api";
+import {
+  computeBestPostingTimes,
+  ensureAccountBootstrappedFromEnv,
+  getActiveAccount,
+} from "@/lib/instagram-api";
 import { getRecentLearningMemory } from "@/lib/learning-loop";
 import { ensureSchedulerStarted } from "@/lib/scheduler";
 
 export async function GET() {
   ensureSchedulerStarted();
   const db = getDb();
-  const account = getActiveAccount();
+  const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
 
   if (!account) {
     const projectsCount = (

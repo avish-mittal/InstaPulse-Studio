@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAutopilotStatus, runAutopilotCycle } from "@/lib/autopilot";
+import { ensureAccountBootstrappedFromEnv } from "@/lib/instagram-api";
 import { runScheduledPublishTick } from "@/lib/scheduler";
 
 export const maxDuration = 300;
@@ -19,6 +20,7 @@ async function handleCron(req: NextRequest) {
   const force = req.nextUrl.searchParams.get("force") === "1";
 
   try {
+    await ensureAccountBootstrappedFromEnv();
     await runScheduledPublishTick();
     const ap = getAutopilotStatus();
     if (force && !ap.running) {

@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: instapulse-studio
+    runtime: docker
+    plan: starter
+    autoDeploy: true
+    healthCheckPath: /api/health
+    disk:
+      name: instapulse-data
+      mountPath: /app/data
+      sizeGB: 5
+    envVars:
+      - key: DATA_DIR
+        value: /app/data
+      - key: VAULT_MASTER_KEY
+        generateValue: true
+      - key: APP_BASE_URL
+        sync: false
+      - key: PUBLIC_MEDIA_BASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: PEXELS_API_KEY
+        sync: false
+      - key: PIXABAY_API_KEY
+        sync: false
+      - key: IG_ACCESS_TOKEN
+        sync: false
+      - key: IG_USER_ID
+        sync: false

@@ -567,6 +567,28 @@ export function getActiveAccount(): IgAccountSummary | null {
   return row || null;
 }
 
+export async function ensureAccountBootstrappedFromEnv(): Promise<IgAccountSummary | null> {
+  const existing = getActiveAccount();
+  if (existing) return existing;
+
+  const envToken = process.env.IG_ACCESS_TOKEN?.trim();
+  if (!envToken) return null;
+
+  const envUserId = process.env.IG_USER_ID?.trim() || undefined;
+  const envMode: AuthMode =
+    process.env.IG_AUTH_MODE?.trim() === "facebook_graph" ? "facebook_graph" : "instagram_login";
+
+  try {
+    const accounts = await connectWithDirectToken(envToken, envMode, envUserId);
+    if (accounts[0]) {
+      await syncAccountAnalytics(accounts[0].id).catch(() => {});
+    }
+    return getActiveAccount();
+  } catch {
+    return null;
+  }
+}
+
 export function getAccountToken(accountId: string): {
   accessToken: string;
   authMode: AuthMode;

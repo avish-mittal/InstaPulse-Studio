@@ -60,12 +60,14 @@ export default function SettingsPage() {
   } | null>(null);
 
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [isVercelHost, setIsVercelHost] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const loadAll = async () => {
-    const [sRes, dRes] = await Promise.all([
+    const [sRes, dRes, hRes] = await Promise.all([
       fetch("/api/settings", { cache: "no-store" }),
       fetch("/api/dashboard", { cache: "no-store" }),
+      fetch("/api/health", { cache: "no-store" }),
     ]);
     if (sRes.ok) {
       const sData = await sRes.json();
@@ -79,6 +81,10 @@ export default function SettingsPage() {
         setNiche(dData.account.niche || "");
         setTargetAudience(dData.account.target_audience || "");
       }
+    }
+    if (hRes.ok) {
+      const hData = await hRes.json();
+      setIsVercelHost(Boolean(hData.isVercel));
     }
   };
 
@@ -182,14 +188,19 @@ export default function SettingsPage() {
       } else {
         setDirectToken("");
         setDirectIgUserId("");
+        setConnectedAccount(json.account || null);
         setBanner({
           type: "ok",
           text: `Connected @${json.account?.username} and synced ${
             json.sync?.syncedMediaCount ?? 0
           } posts!`,
         });
-        await loadAll();
-        window.dispatchEvent(new CustomEvent("instapulse:synced"));
+        window.dispatchEvent(
+          new CustomEvent("instapulse:synced", { detail: { account: json.account || null } })
+        );
+        if (!isVercelHost) {
+          await loadAll();
+        }
       }
     } finally {
       setBusy(false);
@@ -282,6 +293,13 @@ export default function SettingsPage() {
           type={banner.type}
           message={banner.text}
           onDismiss={() => setBanner(null)}
+        />
+      )}
+
+      {isVercelHost && (
+        <StatusAlert
+          type="err"
+          message="Vercel Serverless runs each API route in isolated ephemeral /tmp storage without shared SQLite or FFmpeg. For permanent account storage, 24h auto-learning, and FFmpeg Reels rendering, deploy this repo on Render (via render.yaml) or Railway (via Dockerfile) with persistent /app/data disk — or set IG_ACCESS_TOKEN + GEMINI_API_KEY in Vercel Environment Variables."
         />
       )}
 

@@ -65,6 +65,19 @@ export default function AppShell({ children, title, subtitle, actions }: ShellPr
     setMobileNavOpen(false);
   }, [pathname]);
 
+  useEffect(() => {
+    const onSynced = (e: Event) => {
+      const detail = (e as CustomEvent<{ account?: AccountMini | null }>).detail;
+      if (detail && "account" in detail) {
+        setAccount(detail.account || null);
+      } else {
+        void loadStatus();
+      }
+    };
+    window.addEventListener("instapulse:synced", onSynced);
+    return () => window.removeEventListener("instapulse:synced", onSynced);
+  }, []);
+
   const handleSync = async () => {
     setSyncing(true);
     setSyncMsg(null);
@@ -76,7 +89,9 @@ export default function AppShell({ children, title, subtitle, actions }: ShellPr
       } else {
         setSyncMsg(`Synced ${data.syncedMediaCount} posts`);
         setAccount(data.account || null);
-        window.dispatchEvent(new CustomEvent("instapulse:synced"));
+        window.dispatchEvent(
+          new CustomEvent("instapulse:synced", { detail: { account: data.account || null } })
+        );
       }
     } catch {
       setSyncMsg("Network error");
