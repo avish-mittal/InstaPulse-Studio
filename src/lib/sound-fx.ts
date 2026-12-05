@@ -10,42 +10,49 @@ const execFileAsync = promisify(execFile);
  * Fetches a real, studio-quality royalty-free background music track via Openverse Audio (Freesound CC)
  * and caches it locally under data/audio/ so Reels have genuine musical beats instead of flat oscillators.
  */
-export async function fetchCuratedBackgroundMusic(moodQuery = "lofi chill beat"): Promise<string | null> {
+export async function fetchCuratedBackgroundMusic(moodQuery = "energetic hip hop beat"): Promise<string | null> {
   ensureDataDirs();
   const cachedDir = MEDIA_DIRS.audio;
-  const existingCached = fs
-    .readdirSync(cachedDir)
-    .filter((f) => f.startsWith("ov-music-") && f.endsWith(".mp3"));
+  const slug =
+    moodQuery
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 28) || "beat";
 
-  if (existingCached.length > 0) {
-    // Pick deterministically or rotate across cached tracks
-    const pick = existingCached[Math.floor(Math.random() * existingCached.length)];
-    return path.join(cachedDir, pick);
-  }
+  const queries = Array.from(
+    new Set([moodQuery, "upbeat hip hop beat", "energetic electronic beat", "lofi chill beat", "cinematic tension beat"])
+  );
 
-  const queries = [moodQuery, "lofi chill beat", "cinematic hip hop beat"];
   for (const q of queries) {
     try {
-      const url = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&page_size=6`;
+      const url = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&page_size=8`;
       const res = await fetch(url, {
-        headers: { "User-Agent": "InstaPulseAI/1.0" },
+        headers: { "User-Agent": "InstaPulseStudio/1.0" },
         signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) continue;
       const json = (await res.json()) as {
         results?: Array<{ id?: string; url?: string; duration?: number }>;
       };
-      for (const track of json.results || []) {
-        if (!track.url || (track.duration || 0) < 15_000) continue;
+      const eligible = (json.results || []).filter(
+        (t) => Boolean(t.url) && (t.duration || 0) >= 15_000
+      );
+      // Shuffle slightly so repeated runs don't keep grabbing the identical top track
+      for (const track of eligible.sort(() => Math.random() - 0.5)) {
+        const trackFile = `ov-music-${slug}-${track.id || Date.now()}.mp3`;
+        const outPath = path.join(cachedDir, trackFile);
+        if (fs.existsSync(outPath) && fs.statSync(outPath).size > 40_000) {
+          return outPath;
+        }
         try {
-          const dl = await fetch(track.url, {
-            headers: { "User-Agent": "InstaPulseAI/1.0" },
+          const dl = await fetch(track.url!, {
+            headers: { "User-Agent": "InstaPulseStudio/1.0" },
             signal: AbortSignal.timeout(15_000),
           });
           if (!dl.ok) continue;
           const buf = Buffer.from(await dl.arrayBuffer());
           if (buf.length < 40_000) continue;
-          const outPath = path.join(cachedDir, `ov-music-${track.id || Date.now()}.mp3`);
           fs.writeFileSync(outPath, buf);
           return outPath;
         } catch {
@@ -55,6 +62,14 @@ export async function fetchCuratedBackgroundMusic(moodQuery = "lofi chill beat")
     } catch {
       // try next query
     }
+  }
+
+  const existingCached = fs
+    .readdirSync(cachedDir)
+    .filter((f) => f.startsWith("ov-music-") && f.endsWith(".mp3"));
+  if (existingCached.length > 0) {
+    const pick = existingCached[Math.floor(Math.random() * existingCached.length)];
+    return path.join(cachedDir, pick);
   }
   return null;
 }
@@ -131,6 +146,7 @@ export async function buildCombinedMusicAndSfxBed(input: {
   totalDurationSec: number;
   cutTimestampsSec: number[];
   customMusicPath?: string | null;
+  moodQuery?: string;
   musicVolume: number;
 }): Promise<string | null> {
   ensureDataDirs();
@@ -140,7 +156,7 @@ export async function buildCombinedMusicAndSfxBed(input: {
   try {
     let musicInput = input.customMusicPath || null;
     if (!musicInput || !fs.existsSync(musicInput)) {
-      musicInput = await fetchCuratedBackgroundMusic();
+      musicInput = await fetchCuratedBackgroundMusic(input.moodQuery || "energetic hip hop beat");
     }
     if (!musicInput || !fs.existsSync(musicInput)) {
       const genBeat = path.join(MEDIA_DIRS.temp, `beat-${input.projectId}-${Date.now()}.mp3`);

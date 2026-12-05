@@ -118,13 +118,15 @@ export async function generateReelCover(input: {
 
   ${backgroundBuffer ? `<rect width="${width}" height="${height}" fill="url(#scrim)" />` : `<rect width="${width}" height="${height}" fill="url(#bgGrad)" />`}
 
-  <!-- Decorative glow -->
-  <circle cx="540" cy="760" r="420" fill="${escapeXml(accent)}" opacity="0.16" />
-
-  <!-- Safe-zone 1:1 Profile Grid indicator frame -->
-  <rect x="70" y="420" width="940" height="1080" rx="48" fill="#0B0F19" fill-opacity="${
-    cfg.template === "editorial_glass" ? "0.52" : "0.28"
-  }" stroke="${escapeXml(accent)}" stroke-opacity="0.45" stroke-width="3" />
+  ${
+    backgroundBuffer
+      ? ""
+      : `<!-- Decorative glow & frame only when no photo/video frame background -->
+         <circle cx="540" cy="760" r="420" fill="${escapeXml(accent)}" opacity="0.16" />
+         <rect x="70" y="420" width="940" height="1080" rx="48" fill="#0B0F19" fill-opacity="${
+           cfg.template === "editorial_glass" ? "0.52" : "0.28"
+         }" stroke="${escapeXml(accent)}" stroke-opacity="0.45" stroke-width="3" />`
+  }
 
   ${
     cfg.badgeText

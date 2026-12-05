@@ -26,7 +26,7 @@ export const DEFAULT_EDITOR_CONFIG: EditorConfig = {
   vignette: true,
   kenBurns: true,
   voiceoverVolume: 1.1,
-  musicVolume: 0.22,
+  musicVolume: 0.30,
   defaultTransition: "fade",
   transitionDurationSec: 0.24,
   subtitles: {
@@ -492,12 +492,28 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       }
     }
 
+    let audioMoodQuery = "energetic hip hop beat";
+    try {
+      if (project.audio_recommendation_json) {
+        const rec = JSON.parse(String(project.audio_recommendation_json)) as {
+          mood?: string;
+          genre?: string;
+        };
+        if (rec.mood || rec.genre) {
+          audioMoodQuery = [rec.mood, rec.genre].filter(Boolean).join(" ").trim();
+        }
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+
     const bedPath = await buildCombinedMusicAndSfxBed({
       projectId,
       totalDurationSec: finalDur,
       cutTimestampsSec,
       customMusicPath: customMusicAbs,
-      musicVolume: editorConfig.musicVolume,
+      moodQuery: audioMoodQuery,
+      musicVolume: Math.max(0.24, editorConfig.musicVolume || 0.30),
     });
     if (bedPath) tempFiles.push(bedPath);
 
@@ -534,7 +550,7 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       filterChains.push(
         `[1:a]aresample=44100,volume=${editorConfig.voiceoverVolume},asplit=2[vo_sc][vo_mix]`,
         `[2:a]aresample=44100,volume=1.0[bed]`,
-        `[bed][vo_sc]sidechaincompress=threshold=0.04:ratio=4:attack=15:release=180[ducked]`,
+        `[bed][vo_sc]sidechaincompress=threshold=0.06:ratio=2.8:attack=15:release=220[ducked]`,
         `[vo_mix][ducked]amix=inputs=2:duration=first:normalize=0[afinal]`
       );
       audioMap = "[afinal]";

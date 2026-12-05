@@ -121,6 +121,7 @@ export default function CommandCenterPage() {
   const [autopilot, setAutopilot] = useState<{
     enabled: boolean;
     autoPublish: boolean;
+    contentMode?: "trending_all" | "niche";
     running: boolean;
     intervalHours: number;
     targetQueue: number;
@@ -206,6 +207,21 @@ export default function CommandCenterPage() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "update_config", autoPublish }),
+    });
+    if (res.ok) {
+      const json = await res.json();
+      setAutopilot(json.autopilot);
+    }
+  };
+
+  const handleToggleContentMode = async (trendingAll: boolean) => {
+    const res = await fetch("/api/autopilot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "update_config",
+        contentMode: trendingAll ? "trending_all" : "niche",
+      }),
     });
     if (res.ok) {
       const json = await res.json();
@@ -416,6 +432,18 @@ export default function CommandCenterPage() {
                   />
                   <span className="text-xs text-zinc-400">
                     Hands-Free Auto-Post {autopilot?.autoPublish ? "ON" : "OFF"}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 border-l border-white/[0.08] pl-3">
+                  <ToggleSwitch
+                    checked={(autopilot?.contentMode || "trending_all") === "trending_all"}
+                    onChange={handleToggleContentMode}
+                    label="Toggle Live Trending Reach Mode"
+                  />
+                  <span className="text-xs text-zinc-400">
+                    {(autopilot?.contentMode || "trending_all") === "trending_all"
+                      ? "Live India Trends (Max Reach)"
+                      : "Niche Only"}
                   </span>
                 </div>
               </div>

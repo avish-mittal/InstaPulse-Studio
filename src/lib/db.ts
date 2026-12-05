@@ -319,6 +319,7 @@ function seedDefaults(db: DatabaseSync): void {
     require_approval_before_publish: "true",
     auto_publish_approved: "false",
     autopilot_auto_publish: "false",
+    autopilot_content_mode: "trending_all",
     autopilot_enabled: "true",
     autopilot_interval_hours: "24",
     autopilot_target_queue: "2",

@@ -16,6 +16,8 @@ import {
 } from "./instagram-api";
 import { analyzePastReelsAndExtractLearnings } from "./learning-loop";
 import { evaluateProjectQuality, scoreContentPackage } from "./quality-gate";
+import { fetchCuratedBackgroundMusic } from "./sound-fx";
+import { toRelativeDataPath } from "./storage";
 import { generateVoiceover } from "./tts";
 import type { QualityReport, SceneItem } from "./types";
 import { DEFAULT_EDITOR_CONFIG, renderReelProject } from "./video-pipeline";
@@ -27,6 +29,7 @@ declare global {
 export interface AutopilotStatus {
   enabled: boolean;
   autoPublish: boolean;
+  contentMode: "trending_all" | "niche";
   running: boolean;
   intervalHours: number;
   targetQueue: number;
@@ -37,9 +40,11 @@ export interface AutopilotStatus {
 }
 
 export function getAutopilotStatus(): AutopilotStatus {
+  const mode = getSetting("autopilot_content_mode", "trending_all");
   return {
     enabled: getSetting("autopilot_enabled", "true") === "true",
     autoPublish: getSetting("autopilot_auto_publish", "false") === "true",
+    contentMode: mode === "niche" ? "niche" : "trending_all",
     running: Boolean(globalThis.__instapulseAutopilotRunning),
     intervalHours: Number(getSetting("autopilot_interval_hours", "24")) || 24,
     targetQueue: Number(getSetting("autopilot_target_queue", "2")) || 2,
@@ -122,26 +127,55 @@ export async function runAutopilotCycle(): Promise<{
     const strategy = await generateGrowthStrategy(account.id);
 
     const db = getDb();
-    const recentTitles = (
-      db
-        .prepare("SELECT title FROM reel_projects ORDER BY created_at DESC LIMIT 15")
-        .all() as Array<{ title: string }>
-    ).map((r) => r.title.toLowerCase());
+    const recentProjectRows = db
+      .prepare("SELECT title, topic FROM reel_projects ORDER BY created_at DESC LIMIT 15")
+      .all() as Array<{ title: string; topic: string | null }>;
+    const recentMediaRows = db
+      .prepare("SELECT caption FROM ig_media WHERE account_id = ? ORDER BY timestamp DESC LIMIT 12")
+      .all(account.id) as Array<{ caption: string | null }>;
+
+    const recentCorpus = [
+      ...recentProjectRows.map((r) => `${r.title} ${r.topic || ""}`),
+      ...recentMediaRows.map((m) => (m.caption || "").slice(0, 120)),
+    ];
+
+    const tokenize = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ")
+        .split(/\s+/)
+        .filter((w) => w.length >= 4);
+
+    const isTopicTooSimilar = (candidateTitle: string, candidateTopic: string) => {
+      const candTokens = new Set(tokenize(`${candidateTitle} ${candidateTopic}`));
+      if (candTokens.size === 0) return false;
+      for (const past of recentCorpus) {
+        const pastTokens = tokenize(past);
+        let overlap = 0;
+        for (const t of candTokens) {
+          if (pastTokens.includes(t)) overlap++;
+        }
+        if (overlap >= 2 || (candTokens.size <= 3 && overlap >= 1)) {
+          return true;
+        }
+      }
+      return false;
+    };
 
     const chosenIdea =
-      strategy.viralIdeas.find((i) => !recentTitles.includes(i.title.toLowerCase())) ||
+      strategy.viralIdeas.find((i) => !isTopicTooSimilar(i.title, i.topic || "")) ||
       strategy.viralIdeas[0];
 
     if (!chosenIdea) {
       throw new Error("AI strategy did not return a Reel topic.");
     }
 
-    setStep(`3/8 Writing Hinglish script, scenes & SEO for "${chosenIdea.title}"`);
+    setStep(`4/9 Writing Hinglish script, scenes & SEO for "${chosenIdea.title}"`);
     let pkg = await generateFullReelPackage({
       accountId: account.id,
       topic: chosenIdea.topic || chosenIdea.title,
       angle: chosenIdea.angle,
-      durationSec: 26,
+      durationSec: 22,
     });
 
     // Pre-Render Quality Gate & Automatic Weak-Section Regeneration (Hook, Storytelling, SEO)
@@ -201,18 +235,45 @@ export async function runAutopilotCycle(): Promise<{
 
     const projectId = crypto.randomUUID();
     const now = new Date().toISOString();
-    const coverConfig = {
-      template: "gradient_bold" as const,
+    const coverTemplates = ["editorial_glass", "neon_pulse", "gradient_bold", "split_frame"] as const;
+    const coverAccents = ["#F43F5E", "#06B6D4", "#F59E0B", "#8B5CF6", "#10B981"];
+    const coverBadges = ["TRENDING NOW", "WATCH THIS", "REALITY CHECK", "DON'T MISS", "2026 UPDATE"];
+    const styleIdx = Math.floor(Math.random() * 100);
+    const baseCoverConfig = {
+      template: coverTemplates[styleIdx % coverTemplates.length],
       headline: pkg.coverHeadline || pkg.title,
       subheadline: pkg.coverSubheadline || pkg.hook,
-      badgeText: "REEL GUIDE",
-      accentColor: "#F43F5E",
+      badgeText: coverBadges[styleIdx % coverBadges.length],
+      accentColor: coverAccents[styleIdx % coverAccents.length],
       backgroundColor: "#0F172A",
     };
 
-    const localAudio = db
-      .prepare("SELECT id FROM audio_tracks WHERE source_type = 'local_royalty_free' LIMIT 1")
-      .get() as { id: string } | undefined;
+    let selectedAudioId: string | null = null;
+    const moodQuery = [pkg.audioRecommendation?.mood, pkg.audioRecommendation?.genre]
+      .filter(Boolean)
+      .join(" ")
+      .trim() || "energetic hip hop beat";
+    const fetchedMusicAbs = await fetchCuratedBackgroundMusic(moodQuery).catch(() => null);
+    if (fetchedMusicAbs) {
+      const trackRel = toRelativeDataPath(fetchedMusicAbs);
+      const existingTrack = db
+        .prepare("SELECT id FROM audio_tracks WHERE file_path = ? LIMIT 1")
+        .get(trackRel) as { id: string } | undefined;
+      if (existingTrack) {
+        selectedAudioId = existingTrack.id;
+      } else {
+        selectedAudioId = crypto.randomUUID();
+        db.prepare(
+          `INSERT INTO audio_tracks (id, title, mood, source_type, file_path, created_at)
+           VALUES (?, ?, ?, 'local_royalty_free', ?, ?)`
+        ).run(selectedAudioId, `Auto-Match: ${moodQuery}`, moodQuery, trackRel, now);
+      }
+    } else {
+      const localAudio = db
+        .prepare("SELECT id FROM audio_tracks WHERE source_type = 'local_royalty_free' ORDER BY RANDOM() LIMIT 1")
+        .get() as { id: string } | undefined;
+      selectedAudioId = localAudio?.id || null;
+    }
 
     db.prepare(
       `INSERT INTO reel_projects (
@@ -235,15 +296,15 @@ export async function runAutopilotCycle(): Promise<{
       JSON.stringify(pkg.hashtags || []),
       JSON.stringify(pkg.seoKeywords || []),
       JSON.stringify(pkg.audioRecommendation || {}),
-      localAudio?.id || null,
-      JSON.stringify(coverConfig),
+      selectedAudioId,
+      JSON.stringify(baseCoverConfig),
       JSON.stringify(DEFAULT_EDITOR_CONFIG),
       JSON.stringify([]),
       now,
       now
     );
 
-    setStep("5/8 Synthesizing studio-quality Hinglish voiceover + exact per-scene sync");
+    setStep("5/9 Synthesizing studio-quality Hinglish voiceover + exact per-scene sync");
     const vo = await generateVoiceover({
       projectId,
       text: pkg.script,
@@ -265,16 +326,21 @@ export async function runAutopilotCycle(): Promise<{
       projectId
     );
 
-    setStep("6/8 Designing 1080×1920 Reel cover thumbnail");
+    setStep("6/9 Rendering beat-synced 1080×1920 Reel with mood-matched music & captions");
+    let renderOut = await renderReelProject(projectId);
+
+    setStep("7/9 Designing unique video-frame 1080×1920 Reel cover thumbnail");
+    const coverConfig = {
+      ...baseCoverConfig,
+      sourceFramePath: renderOut.renderedVideoPath,
+    };
     const coverRes = await generateReelCover({ projectId, config: coverConfig });
-    db.prepare("UPDATE reel_projects SET cover_path = ?, updated_at = ? WHERE id = ?").run(
+    db.prepare("UPDATE reel_projects SET cover_config_json = ?, cover_path = ?, updated_at = ? WHERE id = ?").run(
+      JSON.stringify(coverConfig),
       coverRes.relativePath,
       new Date().toISOString(),
       projectId
     );
-
-    setStep("7/8 Rendering beat-synced 1080×1920 Reel with unique visuals & word-by-word captions");
-    let renderOut = await renderReelProject(projectId);
 
     // Post-Render Production Quality Audit (Visuals, Editing, Audio)
     let qualityReport = await evaluateProjectQuality(projectId, {

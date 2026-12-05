@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { getDb, getSetting, getVaultSecret, logAudit } from "./db";
 import { computeBestPostingTimes, getActiveAccount } from "./instagram-api";
+import { fetchLiveIndiaTrends } from "./trend-discovery";
 import type { SceneItem, ViralIdea } from "./types";
 
 export interface AiProviderInfo {
@@ -315,11 +316,31 @@ export async function generateGrowthStrategy(accountId: string): Promise<{
   aiProvider: string;
 }> {
   const ctx = buildAccountContext(accountId);
+  const contentMode = getSetting("autopilot_content_mode", "trending_all");
+  const liveTrends = await fetchLiveIndiaTrends();
+  const db = getDb();
+  const recentProjectTitles = (
+    db
+      .prepare("SELECT title, topic FROM reel_projects ORDER BY created_at DESC LIMIT 15")
+      .all() as Array<{ title: string; topic: string | null }>
+  ).map((r) => `${r.title}${r.topic ? ` (${r.topic})` : ""}`);
+
+  const modeDirective =
+    contentMode === "trending_all"
+      ? `BROAD TRENDING REACH MODE ACTIVE:
+- DO NOT lock into the account's old niche or repeat past Reel topics!
+- Analyze 'liveIndiaTrends' (real trends in India TODAY) + high-reach Instagram Reels formats (AI/smartphone hacks, trending cinema/cricket/pop-culture takes, viral psychology twists, surprising everyday Indian truths, relatable friend-group debates).
+- Pick 5 DIVERSE, mass-appeal Hinglish topics built specifically for DM Shares ("Apne dost ko bhejo"), Saves, and >85% Watch Completion so Reels break out of the 150-200 views plateau into Explore reach.
+- STRICT ANTI-REPEAT BAN: NEVER propose any topic similar to 'recentProjectTitles' or 'ctx.recentMedia' captions (e.g., if Car Ownership was already posted recently, DO NOT suggest cars/EMI/ownership again!).`
+      : `NICHE MODE ACTIVE:
+- Align ideas closely to the creator's synced niche & audience while keeping topics fresh against 'recentProjectTitles'.`;
+
   const systemPrompt = `You are a senior Indian Instagram Reels Strategist & Growth Analyst.
-Strictly analyze ONLY the real Instagram account metrics, media captions, demographics, pastReelLearnings, and competitor data provided.
+Strictly analyze ONLY the real Instagram account metrics, media captions, demographics, pastReelLearnings, liveIndiaTrends, and competitor data provided.
+${modeDirective}
 CRITICAL SELF-IMPROVEMENT RULE: Read 'pastReelLearnings' carefully. STRICTLY AVOID any topic, weak hook pattern, pacing mistake, or CTA listed in 'avoidNextTime', and directly apply 'nextReelDirectives' so every new Reel improves over the last 24h post.
 Never invent past metrics that were not provided. Never label ideas or content as "viral" without real supporting evidence.
-BAN ALL GENERIC CLICHÉS: Do NOT suggest tired hustle clichés like "9 to 5 job", "escape the matrix", "dropshipping", "rat race", or "grind in 2026". Focus on fresh, specific, relatable themes matching the creator's actual synced media (e.g. SUV/car ownership, lifestyle, city life, creator craft, smart everyday hacks) with concrete hooks and real storytelling value.
+BAN ALL GENERIC CLICHÉS: Do NOT suggest tired hustle clichés like "9 to 5 job", "escape the matrix", "dropshipping", "rat race", or "grind in 2026".
 Write all summaries, ideas, hooks, and recommendations in natural, expressive Hinglish (Roman Hindi + English).
 Return valid JSON matching this schema:
 {
@@ -328,12 +349,12 @@ Return valid JSON matching this schema:
   "audienceInsights": "string (Hinglish)",
   "contentPillars": [{"name": "string", "description": "string", "targetRatioPct": 30}],
   "viralIdeas": [{
-    "title": "string (catchy Hinglish title)",
+    "title": "string (catchy Hinglish title — unique, NOT similar to recentProjectTitles)",
     "topic": "string",
     "hook": "string (scroll-stopping Hinglish <2s hook, 4-10 words)",
     "angle": "string",
-    "format": "string (e.g. Story-Driven Motion GFX, Rule Breakdown, Hinglish Explainer)",
-    "whyItWorks": "string (grounded in audience relevance / retention logic, no unverified 'viral' claims)",
+    "format": "string (e.g. Trending Breakdown, AI/Tech Hack, Pop-Culture Story, Psychology Twist)",
+    "whyItWorks": "string (explain why viewers will finish, save, and DM-share this Reel)",
     "targetEmotion": "string",
     "estimatedRetentionDriver": "string"
   }],
@@ -354,10 +375,21 @@ Return valid JSON matching this schema:
       expectedImpact: string;
     }>;
     feedbackLoopNotes: string;
-  }>(systemPrompt, `Account & Competitor Data:\n${JSON.stringify(ctx, null, 2)}`);
+  }>(
+    systemPrompt,
+    `Account, Live India Trends & Recent Ban List:\n${JSON.stringify(
+      {
+        ...ctx,
+        contentMode,
+        liveIndiaTrends: liveTrends,
+        recentProjectTitlesDoNotRepeat: recentProjectTitles,
+      },
+      null,
+      2
+    )}`
+  );
 
   const id = crypto.randomUUID();
-  const db = getDb();
   db.prepare(
     `INSERT INTO strategy_reports (
       id, account_id, summary, niche_analysis, audience_insights,
@@ -453,14 +485,14 @@ Return valid JSON matching:
   "hashtags": ["9 to 12 targeted niche + India/Hinglish hashtags without # prefix, no generic viral spam"],
   "seoKeywords": ["6 to 10 searchable Instagram SEO keywords"],
   "audioRecommendation": {
-    "mood": "string",
+    "mood": "short 2-3 word searchable music vibe e.g. energetic hip hop beat, dark synthwave, upbeat electronic pop, cinematic tension",
     "genre": "string",
-    "bpmRange": "118-124 BPM",
+    "bpmRange": "118-128 BPM",
     "styleNotes": "what kind of Instagram sound fits this pacing",
     "voiceoverStyle": "Hinglish energetic storyteller"
   },
-  "coverHeadline": "2-5 word punchy Hinglish Reel cover title",
-  "coverSubheadline": "short supporting Hinglish phrase"
+  "coverHeadline": "2-4 word punchy curiosity-gap Hinglish Reel cover title (never generic 'REEL GUIDE')",
+  "coverSubheadline": "short supporting 3-6 word Hinglish phrase"
 }`;
 
   const userPrompt = JSON.stringify({

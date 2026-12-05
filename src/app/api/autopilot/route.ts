@@ -25,6 +25,7 @@ export async function POST(req: NextRequest) {
       action?: "run_now" | "update_config";
       enabled?: boolean;
       autoPublish?: boolean;
+      contentMode?: "trending_all" | "niche";
       intervalHours?: number;
       targetQueue?: number;
     };
@@ -38,6 +39,9 @@ export async function POST(req: NextRequest) {
         if (body.autoPublish) {
           setSetting("auto_publish_approved", "true");
         }
+      }
+      if (body.contentMode === "trending_all" || body.contentMode === "niche") {
+        setSetting("autopilot_content_mode", body.contentMode);
       }
       if (typeof body.intervalHours === "number" && body.intervalHours >= 1) {
         setSetting("autopilot_interval_hours", String(Math.round(body.intervalHours)));

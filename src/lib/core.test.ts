@@ -301,3 +301,7 @@ test("sanitizeAccessToken strips quotes, Bearer prefix, and OAuth fragment junk"
   assert.equal(sanitizeAccessToken(' "Bearer EAA123456#_ " '), "EAA123456");
   assert.equal(sanitizeAccessToken("https://app.test/#access_token=IGA999&expires_in=3600"), "IGA999");
 });
+
+test("autopilot defaults to broad trending_all mode for max reach", () => {
+  assert.equal(getSetting("autopilot_content_mode", "trending_all"), "trending_all");
+});
