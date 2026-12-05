@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { decryptSecret, encryptSecret } from "./crypto";
-import { getDb, getSetting, getVaultSecret, logAudit } from "./db";
+import { getDb, getSetting, getVaultSecret, logAudit, resolvePublicMediaBaseUrl } from "./db";
 import type { AuthMode, BestTimeSlot, IgAccountSummary } from "./types";
 
 const GRAPH_FB_BASE = "https://graph.facebook.com/v22.0";
@@ -1250,7 +1250,7 @@ export async function publishReelToInstagram(calendarItemId: string): Promise<{
     );
   }
 
-  const publicBase = getSetting("public_media_base_url", "").replace(/\/+$/, "");
+  const publicBase = resolvePublicMediaBaseUrl();
   const videoUrl =
     item.public_video_url ||
     (publicBase ? `${publicBase}/api/media/${encodeURI(item.video_path)}` : "");

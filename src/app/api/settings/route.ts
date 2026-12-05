@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { maskSecret } from "@/lib/crypto";
-import { getSetting, getVaultSecret, logAudit, setSetting, setVaultSecret } from "@/lib/db";
+import {
+  getSetting,
+  getVaultSecret,
+  logAudit,
+  resolveDefaultAppUrl,
+  resolvePublicMediaBaseUrl,
+  setSetting,
+  setVaultSecret,
+} from "@/lib/db";
 
 const SECRET_KEYS = [
   { key: "meta_app_id", env: "META_APP_ID" },
@@ -26,11 +34,12 @@ export async function GET(req: NextRequest) {
   }
 
   const reqOrigin = req.nextUrl?.origin;
-  const storedBase = getSetting("app_base_url", "https://insta-pulse-studio.vercel.app");
+  const envDefault = resolveDefaultAppUrl();
+  const storedBase = getSetting("app_base_url", envDefault);
   const effectiveBase =
-    reqOrigin && (!storedBase || storedBase.includes("localhost")) && !reqOrigin.includes("localhost")
+    reqOrigin && !reqOrigin.includes("localhost")
       ? reqOrigin
-      : storedBase || reqOrigin || "https://insta-pulse-studio.vercel.app";
+      : storedBase || envDefault;
 
   return NextResponse.json({
     secrets,
@@ -38,10 +47,7 @@ export async function GET(req: NextRequest) {
       require_approval_before_publish: getSetting("require_approval_before_publish", "true"),
       auto_publish_approved: getSetting("auto_publish_approved", "false"),
       autopilot_auto_publish: getSetting("autopilot_auto_publish", "false"),
-      public_media_base_url: getSetting(
-        "public_media_base_url",
-        process.env.PUBLIC_MEDIA_BASE_URL || "https://insta-pulse-studio.vercel.app"
-      ),
+      public_media_base_url: resolvePublicMediaBaseUrl() || effectiveBase,
       preferred_ai_provider: getSetting("preferred_ai_provider", "auto"),
       preferred_tts_provider: getSetting("preferred_tts_provider", "auto"),
       app_base_url: effectiveBase,

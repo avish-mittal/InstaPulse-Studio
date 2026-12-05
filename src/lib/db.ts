@@ -276,20 +276,45 @@ function initSchema(db: DatabaseSync): void {
   `);
 }
 
-function resolveDefaultAppUrl(): string {
+export function resolveDefaultAppUrl(): string {
   if (process.env.APP_BASE_URL?.trim()) return process.env.APP_BASE_URL.trim().replace(/\/+$/, "");
+  if (process.env.RAILWAY_PUBLIC_DOMAIN?.trim()) {
+    return `https://${process.env.RAILWAY_PUBLIC_DOMAIN.trim().replace(/^https?:\/\//, "")}`;
+  }
   if (process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim()) {
     return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim()}`;
   }
   if (process.env.VERCEL_URL?.trim()) {
     return `https://${process.env.VERCEL_URL.trim()}`;
   }
-  return "https://insta-pulse-studio.vercel.app";
+  return "https://instapulse-studio-production.up.railway.app";
+}
+
+export function resolvePublicMediaBaseUrl(): string {
+  const saved = getSetting("public_media_base_url", "").trim();
+  if (saved && saved.startsWith("https://") && !saved.includes("localhost")) {
+    return saved.replace(/\/+$/, "");
+  }
+  if (process.env.PUBLIC_MEDIA_BASE_URL?.trim()) {
+    return process.env.PUBLIC_MEDIA_BASE_URL.trim().replace(/\/+$/, "");
+  }
+  if (process.env.RAILWAY_PUBLIC_DOMAIN?.trim()) {
+    return `https://${process.env.RAILWAY_PUBLIC_DOMAIN.trim().replace(/^https?:\/\//, "")}`;
+  }
+  const fallback = resolveDefaultAppUrl();
+  return fallback.startsWith("https://") ? fallback : "";
 }
 
 function seedDefaults(db: DatabaseSync): void {
   const now = new Date().toISOString();
   const defaultAppUrl = resolveDefaultAppUrl();
+  const defaultPublicMedia =
+    process.env.PUBLIC_MEDIA_BASE_URL?.trim() ||
+    (process.env.RAILWAY_PUBLIC_DOMAIN?.trim()
+      ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN.trim().replace(/^https?:\/\//, "")}`
+      : process.env.VERCEL === "1"
+      ? defaultAppUrl
+      : "");
   const defaults: Record<string, string> = {
     require_approval_before_publish: "true",
     auto_publish_approved: "false",
@@ -305,9 +330,7 @@ function seedDefaults(db: DatabaseSync): void {
     preferred_ai_provider: "auto",
     preferred_tts_provider: "auto",
     app_base_url: defaultAppUrl,
-    public_media_base_url:
-      process.env.PUBLIC_MEDIA_BASE_URL?.trim() ||
-      (process.env.VERCEL === "1" ? defaultAppUrl : ""),
+    public_media_base_url: defaultPublicMedia,
   };
 
   const stmt = db.prepare(
@@ -315,6 +338,33 @@ function seedDefaults(db: DatabaseSync): void {
   );
   for (const [k, v] of Object.entries(defaults)) {
     stmt.run(k, v, now);
+  }
+
+  // Refresh stale localhost/vercel URLs automatically when running on Railway or explicit APP_BASE_URL
+  if (process.env.RAILWAY_PUBLIC_DOMAIN?.trim() || process.env.APP_BASE_URL?.trim()) {
+    const existingAppBase = db
+      .prepare("SELECT value FROM app_settings WHERE key = 'app_base_url'")
+      .get() as { value: string } | undefined;
+    if (
+      existingAppBase &&
+      (existingAppBase.value.includes("localhost") ||
+        (process.env.VERCEL !== "1" && existingAppBase.value.includes("vercel.app")))
+    ) {
+      db.prepare("UPDATE app_settings SET value = ?, updated_at = ? WHERE key = 'app_base_url'").run(
+        defaultAppUrl,
+        now
+      );
+    }
+  }
+  if (defaultPublicMedia) {
+    const existingPublicMedia = db
+      .prepare("SELECT value FROM app_settings WHERE key = 'public_media_base_url'")
+      .get() as { value: string } | undefined;
+    if (existingPublicMedia && !existingPublicMedia.value.trim()) {
+      db.prepare(
+        "UPDATE app_settings SET value = ?, updated_at = ? WHERE key = 'public_media_base_url'"
+      ).run(defaultPublicMedia, now);
+    }
   }
 }
 

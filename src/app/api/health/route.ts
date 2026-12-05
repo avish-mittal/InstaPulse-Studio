@@ -1,5 +1,10 @@
 import { NextResponse } from "next/server";
-import { getDb, getSetting } from "@/lib/db";
+import {
+  getDb,
+  getSetting,
+  resolveDefaultAppUrl,
+  resolvePublicMediaBaseUrl,
+} from "@/lib/db";
 import {
   ensureAccountBootstrappedFromEnv,
   getActiveAccount,
@@ -17,7 +22,8 @@ export async function GET() {
     timestamp: new Date().toISOString(),
     isVercel: process.env.VERCEL === "1",
     dataDir: DATA_DIR,
-    appBaseUrl: getSetting("app_base_url", "https://insta-pulse-studio.vercel.app"),
+    appBaseUrl: getSetting("app_base_url", resolveDefaultAppUrl()),
+    publicMediaBaseUrl: resolvePublicMediaBaseUrl(),
     hasIgEnv: Boolean(process.env.IG_ACCESS_TOKEN?.trim()),
     hasGeminiEnv: Boolean(process.env.GEMINI_API_KEY?.trim()),
     envBootstrapError: getSetting("env_bootstrap_error", "") || null,

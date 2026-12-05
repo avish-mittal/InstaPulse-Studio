@@ -6,7 +6,7 @@ import {
   resolveAiProvider,
 } from "./ai-engine";
 import { generateReelCover } from "./cover-generator";
-import { getDb, getSetting, logAudit, setSetting } from "./db";
+import { getDb, getSetting, logAudit, resolvePublicMediaBaseUrl, setSetting } from "./db";
 import {
   computeBestPostingTimes,
   ensureAccountBootstrappedFromEnv,
@@ -300,7 +300,7 @@ export async function runAutopilotCycle(): Promise<{
     }
 
     const handsFreeAutoPublish = getSetting("autopilot_auto_publish", "false") === "true";
-    const publicMediaBase = getSetting("public_media_base_url", "").trim();
+    const publicMediaBase = resolvePublicMediaBaseUrl();
     const canAutoApprove = handsFreeAutoPublish && qualityReport.overallScore >= 75;
     const approvalStatus = canAutoApprove ? "approved" : "pending_approval";
 
