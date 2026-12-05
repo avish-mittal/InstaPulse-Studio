@@ -29,6 +29,7 @@ export async function POST(req: NextRequest) {
     });
 
     let projectId: string | null = null;
+    let createdProject: Record<string, unknown> | null = null;
     if (body.saveProject !== false) {
       projectId = crypto.randomUUID();
       const now = new Date().toISOString();
@@ -74,9 +75,35 @@ export async function POST(req: NextRequest) {
         title: pkg.title,
         provider: pkg.provider,
       });
+
+      const savedRow = getDb()
+        .prepare("SELECT * FROM reel_projects WHERE id = ?")
+        .get(projectId) as Record<string, unknown> | undefined;
+      if (savedRow) {
+        createdProject = {
+          ...savedRow,
+          scenes: savedRow.scenes_json ? JSON.parse(String(savedRow.scenes_json)) : [],
+          hashtags: savedRow.hashtags_json ? JSON.parse(String(savedRow.hashtags_json)) : [],
+          seo_keywords: savedRow.seo_keywords_json
+            ? JSON.parse(String(savedRow.seo_keywords_json))
+            : [],
+          audio_recommendation: savedRow.audio_recommendation_json
+            ? JSON.parse(String(savedRow.audio_recommendation_json))
+            : {},
+          cover_config: savedRow.cover_config_json
+            ? JSON.parse(String(savedRow.cover_config_json))
+            : null,
+          editor_config: savedRow.editor_config_json
+            ? JSON.parse(String(savedRow.editor_config_json))
+            : DEFAULT_EDITOR_CONFIG,
+          source_clips: savedRow.source_clips_json
+            ? JSON.parse(String(savedRow.source_clips_json))
+            : [],
+        };
+      }
     }
 
-    return NextResponse.json({ ok: true, projectId, package: pkg });
+    return NextResponse.json({ ok: true, projectId, package: pkg, project: createdProject });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Failed to generate Reel package" },

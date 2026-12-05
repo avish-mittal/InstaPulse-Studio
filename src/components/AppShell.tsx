@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -32,6 +32,40 @@ interface AccountMini {
   last_synced_at: string | null;
 }
 
+let cachedAccountMemory: AccountMini | null = null;
+const ACCOUNT_CACHE_KEY = "instapulse_cached_account_v1";
+
+function readCachedAccount(): AccountMini | null {
+  if (cachedAccountMemory) return cachedAccountMemory;
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(ACCOUNT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AccountMini;
+    if (parsed?.username) {
+      cachedAccountMemory = parsed;
+      return parsed;
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  return null;
+}
+
+function writeCachedAccount(next: AccountMini | null): void {
+  cachedAccountMemory = next;
+  if (typeof window === "undefined") return;
+  try {
+    if (next) {
+      window.sessionStorage.setItem(ACCOUNT_CACHE_KEY, JSON.stringify(next));
+    } else {
+      window.sessionStorage.removeItem(ACCOUNT_CACHE_KEY);
+    }
+  } catch {
+    // ignore storage write errors
+  }
+}
+
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutGrid },
   { href: "/studio", label: "Reel Studio", icon: Sparkles },
@@ -43,7 +77,8 @@ const NAV_ITEMS = [
 
 export default function AppShell({ children, title, subtitle, actions }: ShellProps) {
   const pathname = usePathname();
-  const [account, setAccount] = useState<AccountMini | null>(null);
+  const [account, setAccount] = useState<AccountMini | null>(() => cachedAccountMemory);
+  const [statusLoaded, setStatusLoaded] = useState<boolean>(() => Boolean(cachedAccountMemory));
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -53,12 +88,24 @@ export default function AppShell({ children, title, subtitle, actions }: ShellPr
       const res = await fetch("/api/dashboard", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
-        setAccount(data.account || null);
+        const nextAcc = data.account || null;
+        setAccount(nextAcc);
+        writeCachedAccount(nextAcc);
       }
     } catch {
       // ignore initial load error
+    } finally {
+      setStatusLoaded(true);
     }
   };
+
+  useLayoutEffect(() => {
+    const cached = readCachedAccount();
+    if (cached && !account) {
+      setAccount(cached);
+      setStatusLoaded(true);
+    }
+  }, []);
 
   useEffect(() => {
     void loadStatus();
@@ -69,7 +116,10 @@ export default function AppShell({ children, title, subtitle, actions }: ShellPr
     const onSynced = (e: Event) => {
       const detail = (e as CustomEvent<{ account?: AccountMini | null }>).detail;
       if (detail && "account" in detail) {
-        setAccount(detail.account || null);
+        const nextAcc = detail.account || null;
+        setAccount(nextAcc);
+        writeCachedAccount(nextAcc);
+        setStatusLoaded(true);
       } else {
         void loadStatus();
       }
@@ -88,9 +138,11 @@ export default function AppShell({ children, title, subtitle, actions }: ShellPr
         setSyncMsg(data.error || "Sync failed");
       } else {
         setSyncMsg(`Synced ${data.syncedMediaCount} posts`);
-        setAccount(data.account || null);
+        const nextAcc = data.account || null;
+        setAccount(nextAcc);
+        writeCachedAccount(nextAcc);
         window.dispatchEvent(
-          new CustomEvent("instapulse:synced", { detail: { account: data.account || null } })
+          new CustomEvent("instapulse:synced", { detail: { account: nextAcc } })
         );
       }
     } catch {
@@ -198,6 +250,11 @@ export default function AppShell({ children, title, subtitle, actions }: ShellPr
                 </button>
               </div>
               {syncMsg && <div className="text-[11px] text-zinc-400">{syncMsg}</div>}
+            </div>
+          ) : !statusLoaded ? (
+            <div className="space-y-2 py-1">
+              <div className="h-3.5 w-28 animate-pulse rounded bg-white/[0.08]" />
+              <div className="h-3 w-20 animate-pulse rounded bg-white/[0.05]" />
             </div>
           ) : (
             <div className="space-y-2">

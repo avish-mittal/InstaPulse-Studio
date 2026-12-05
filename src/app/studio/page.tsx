@@ -172,7 +172,16 @@ export default function StudioPage() {
           type: "ok",
           text: `Drafted full Reel package (${json.package?.provider || "AI"}).`,
         });
-        await loadData(json.projectId);
+        if (json.project) {
+          setSelectedId(json.project.id);
+          setProject(json.project);
+          setProjects((prev) => [
+            json.project,
+            ...prev.filter((p) => p.id !== json.project.id),
+          ]);
+        } else {
+          await loadData(json.projectId);
+        }
       }
     } finally {
       setGenBusy(false);

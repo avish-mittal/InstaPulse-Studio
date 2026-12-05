@@ -232,7 +232,7 @@ export default function SettingsPage() {
     await fetch("/api/instagram/connect", { method: "DELETE" });
     setConnectedAccount(null);
     setBanner({ type: "ok", text: "Disconnected Instagram account." });
-    window.dispatchEvent(new CustomEvent("instapulse:synced"));
+    window.dispatchEvent(new CustomEvent("instapulse:synced", { detail: { account: null } }));
   };
 
   const renderSecretField = (key: string, label: string, hint?: string) => {
