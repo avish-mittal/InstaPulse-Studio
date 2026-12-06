@@ -1,8 +1,9 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { generateFullReelPackage } from "@/lib/ai-engine";
-import { getDb, logAudit } from "@/lib/db";
+import { getDb, getSetting, logAudit } from "@/lib/db";
 import { ensureAccountBootstrappedFromEnv, getActiveAccount } from "@/lib/instagram-api";
+import type { VisualStyle } from "@/lib/types";
 import { DEFAULT_EDITOR_CONFIG } from "@/lib/video-pipeline";
 
 export async function POST(req: NextRequest) {
@@ -12,12 +13,18 @@ export async function POST(req: NextRequest) {
       angle?: string;
       durationSec?: number;
       tone?: string;
+      visualStyle?: VisualStyle;
       saveProject?: boolean;
     };
 
     if (!body.topic?.trim()) {
       return NextResponse.json({ error: "Topic is required." }, { status: 400 });
     }
+
+    const visualStyle: VisualStyle =
+      body.visualStyle ||
+      (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) ||
+      "cartoon_3d";
 
     const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
     const pkg = await generateFullReelPackage({
@@ -26,6 +33,7 @@ export async function POST(req: NextRequest) {
       angle: body.angle,
       durationSec: body.durationSec,
       tone: body.tone,
+      visualStyle,
     });
 
     let projectId: string | null = null;
@@ -65,7 +73,7 @@ export async function POST(req: NextRequest) {
           JSON.stringify(pkg.seoKeywords || []),
           JSON.stringify(pkg.audioRecommendation || {}),
           JSON.stringify(coverConfig),
-          JSON.stringify(DEFAULT_EDITOR_CONFIG),
+          JSON.stringify({ ...DEFAULT_EDITOR_CONFIG, visualStyle }),
           JSON.stringify([]),
           now,
           now

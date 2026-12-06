@@ -19,7 +19,7 @@ import { evaluateProjectQuality, scoreContentPackage } from "./quality-gate";
 import { fetchCuratedBackgroundMusic } from "./sound-fx";
 import { toRelativeDataPath } from "./storage";
 import { generateVoiceover } from "./tts";
-import type { QualityReport, SceneItem } from "./types";
+import type { QualityReport, SceneItem, VisualStyle } from "./types";
 import { DEFAULT_EDITOR_CONFIG, renderReelProject } from "./video-pipeline";
 
 declare global {
@@ -170,12 +170,16 @@ export async function runAutopilotCycle(): Promise<{
       throw new Error("AI strategy did not return a Reel topic.");
     }
 
+    const visualStyle =
+      (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d";
+
     setStep(`4/9 Writing Hinglish script, scenes & SEO for "${chosenIdea.title}"`);
     let pkg = await generateFullReelPackage({
       accountId: account.id,
       topic: chosenIdea.topic || chosenIdea.title,
       angle: chosenIdea.angle,
       durationSec: 22,
+      visualStyle,
     });
 
     // Pre-Render Quality Gate & Automatic Weak-Section Regeneration (Hook, Storytelling, SEO)
@@ -219,6 +223,7 @@ export async function runAutopilotCycle(): Promise<{
         hashtags: pkg.hashtags || [],
         seoKeywords: pkg.seoKeywords || [],
         weakFeedback: weakIssues,
+        visualStyle,
       });
       pkg = {
         ...pkg,
@@ -298,7 +303,7 @@ export async function runAutopilotCycle(): Promise<{
       JSON.stringify(pkg.audioRecommendation || {}),
       selectedAudioId,
       JSON.stringify(baseCoverConfig),
-      JSON.stringify(DEFAULT_EDITOR_CONFIG),
+      JSON.stringify({ ...DEFAULT_EDITOR_CONFIG, visualStyle }),
       JSON.stringify([]),
       now,
       now

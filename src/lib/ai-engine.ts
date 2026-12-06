@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { getDb, getSetting, getVaultSecret, logAudit } from "./db";
 import { computeBestPostingTimes, getActiveAccount } from "./instagram-api";
 import { fetchLiveIndiaTrends } from "./trend-discovery";
-import type { SceneItem, ViralIdea } from "./types";
+import type { SceneItem, ViralIdea, VisualStyle } from "./types";
 
 export interface AiProviderInfo {
   provider: "gemini" | "openai";
@@ -421,6 +421,7 @@ export async function generateFullReelPackage(input: {
   angle?: string;
   durationSec?: number;
   tone?: string;
+  visualStyle?: VisualStyle;
 }): Promise<{
   title: string;
   hook: string;
@@ -443,6 +444,17 @@ export async function generateFullReelPackage(input: {
 }> {
   const ctx = input.accountId ? buildAccountContext(input.accountId) : null;
   const targetSec = input.durationSec || 30;
+  const effectiveVisualStyle: VisualStyle =
+    input.visualStyle || (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d";
+
+  const visualDirectionRule =
+    effectiveVisualStyle === "cartoon_3d"
+      ? `3. VISUAL STYLE IS 3D PIXAR/ANIMATED CARTOON: Every single scene MUST have DIFFERENT, expressive 3D animated Indian character/scene descriptions in 'visualPrompt' (e.g. "3D Pixar-style cartoon young Indian guy looking shocked at a glowing petrol pump meter at night", "3D animated cartoon mechanic holding a giant comical repair bill") AND 2-3 word cartoon-friendly 'stockKeywords' WITHOUT commas (e.g. "3d cartoon character", "animated car illustration", "cartoon shocked man"). NEVER use "vintage", "newspaper", "boat", or US/foreign references.`
+      : effectiveVisualStyle === "cartoon_2d"
+      ? `3. VISUAL STYLE IS 2D ILLUSTRATED COMIC CARTOON: Every single scene MUST have DIFFERENT, expressive 2D vector/comic Indian character descriptions in 'visualPrompt' AND 2-3 word cartoon illustration 'stockKeywords' WITHOUT commas. NEVER use "vintage", "newspaper", "boat", or US/foreign references.`
+      : effectiveVisualStyle === "anime"
+      ? `3. VISUAL STYLE IS ANIME / CEL-SHADED ILLUSTRATION: Every single scene MUST have DIFFERENT, expressive anime-style Indian character & dramatic background descriptions in 'visualPrompt' AND 2-3 word anime/illustration 'stockKeywords' WITHOUT commas. NEVER use "vintage", "newspaper", "boat", or US/foreign references.`
+      : `3. Every single scene MUST have DIFFERENT, concrete 2-3 word modern Indian-context stockKeywords WITHOUT commas (e.g. "modern indian suv", "indian highway night", "smartphone finance app", "indian petrol pump"). NEVER use "vintage", "newspaper", "boat", or US/foreign references.`;
 
   const systemPrompt = `You are an elite Hinglish Instagram Reels producer, storyteller, and motion-graphics director.
 Write the spoken voiceover script, hook, on-screen stamps, and caption in natural, punchy, conversational **Hinglish** (Roman Hindi + everyday English).
@@ -450,7 +462,7 @@ STRICT QUALITY RULES:
 1. Scene 1 MUST deliver a specific, fresh, scroll-stopping hook in <= 2.5 seconds (durationSec: 2 or 2.5, 4-10 words). BAN generic clichés ("9 to 5 job", "dropshipping", "rat race", "grind in 2026"). Give real, concrete insights or a specific relatable story!
 1b. CHECK 'accountContext.pastReelLearnings': NEVER repeat any hook style, topic angle, or mistake listed in 'avoidNextTime' ("kya nahi karna"), and explicitly apply 'nextReelDirectives' to beat previous watch time and saves!
 2. Create 6 fast-paced scenes (2.5s–4.0s each).
-3. Every single scene MUST have DIFFERENT, concrete 2-3 word modern Indian-context stockKeywords WITHOUT commas (e.g. "modern indian suv", "indian highway night", "smartphone finance app", "indian petrol pump"). NEVER use "vintage", "newspaper", "boat", or US/foreign references.
+${visualDirectionRule}
 4. Include exactly 1 "cream_break" scene whose stampText is strictly "KEY RULE" or "RULE 1" (never "RULE 3"!), and whose onScreenText matches its narration cleanly so screen text and voiceover stay 100% aligned.
 5. NEVER invent personal brand tags like "FOLLOW AVI" in on-screen text.
 6. The FINAL scene MUST have a clear spoken CTA (e.g. "Yeh reel save karo...", "Comment mein apna experience batao aur follow karo!").
@@ -500,6 +512,7 @@ Return valid JSON matching:
     angle: input.angle || "High-retention educational/storytelling Reel",
     targetDurationSec: targetSec,
     tone: input.tone || "Confident, crisp, modern creator",
+    visualStyle: effectiveVisualStyle,
     accountContext: ctx,
   });
 
@@ -575,6 +588,7 @@ export async function regenerateWeakReelSections(input: {
   hashtags: string[];
   seoKeywords: string[];
   weakFeedback: string[];
+  visualStyle?: VisualStyle;
 }): Promise<{
   hook: string;
   script: string;
@@ -584,11 +598,23 @@ export async function regenerateWeakReelSections(input: {
   hashtags: string[];
   seoKeywords: string[];
 }> {
+  const effectiveVisualStyle: VisualStyle =
+    input.visualStyle || (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d";
+  const visualStyleNote =
+    effectiveVisualStyle === "cartoon_3d"
+      ? "Keep every scene's visualPrompt in expressive 3D Pixar-style animated cartoon Indian style."
+      : effectiveVisualStyle === "cartoon_2d"
+      ? "Keep every scene's visualPrompt in vibrant 2D illustrated comic cartoon style."
+      : effectiveVisualStyle === "anime"
+      ? "Keep every scene's visualPrompt in expressive anime / cel-shaded illustration style."
+      : "Keep every scene's visualPrompt in modern realistic cinematic style.";
+
   const systemPrompt = `You are a Senior Instagram Reels Quality Editor.
 Fix ONLY the quality issues reported below while preserving the core topic and natural Hinglish storytelling voice.
 Rules:
 - Opening hook & Scene 1 must be <= 2.5 seconds (durationSec: 2.5, 4-10 punchy Hinglish words).
 - 6 distinct scenes with unique stockKeywords per scene, 2.5-4.0s pacing, at least 1 "cream_break" card, and a strong spoken CTA in the final scene narration.
+- ${visualStyleNote}
 - SEO caption with hook + value + CTA (no trailing dot), 6-10 seoKeywords, 9-12 relevant hashtags, NO unverified "viral" hype claims.
 Return valid JSON:
 {

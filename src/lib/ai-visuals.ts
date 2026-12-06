@@ -1,8 +1,30 @@
 import fs from "node:fs";
 import sharp from "sharp";
-import { getVaultSecret } from "./db";
+import { getSetting, getVaultSecret } from "./db";
 import { ensureDataDirs } from "./storage";
-import type { SceneItem } from "./types";
+import type { SceneItem, VisualStyle } from "./types";
+
+const BASE_BLOCKED_META_TEXT_RE =
+  /\b(19[0-8]\d|vintage|antique|retro|classic\s+ford|model\s+t|california\s+plate|boat|marine|yacht|harbor|chevron|texaco|newspaper|magazine|article|manicure|latte|poster|meme|bullying|protest)\b/i;
+
+const REALISTIC_ONLY_BLOCKED_RE = /\b(cartoon|comic)\b/i;
+
+const STYLE_PROMPT_PREFIXES: Record<VisualStyle, string> = {
+  cartoon_3d:
+    "3D Pixar-style animated cartoon movie still, expressive modern Indian characters, vibrant colorful lighting, smooth stylized 3D rendering, vertical 9:16 composition, NO text, NO letters, NO watermark.",
+  cartoon_2d:
+    "Vibrant 2D animated cartoon illustration, bold clean outlines, expressive modern Indian characters, colorful stylized art, vertical 9:16 composition, NO text, NO letters, NO watermark.",
+  anime:
+    "High-detail cel-shaded anime illustration, expressive modern Indian character art, dramatic colorful lighting, vertical 9:16 composition, NO text, NO letters, NO watermark.",
+  cinematic_realistic:
+    "Modern contemporary Indian lifestyle cinematic vertical 9:16 scene, dramatic lighting, NO text, NO watermark.",
+};
+
+function resolveVisualStyle(style?: VisualStyle): VisualStyle {
+  if (style && style in STYLE_PROMPT_PREFIXES) return style;
+  const saved = getSetting("default_visual_style", "cartoon_3d") as VisualStyle;
+  return saved in STYLE_PROMPT_PREFIXES ? saved : "cartoon_3d";
+}
 
 const SCENE_PALETTES = [
   { sky1: "#0B1622", sky2: "#192D3E", keyLight: "#F59E0B", rim: "#38BDF8", accent: "#E11D48" },
@@ -10,9 +32,6 @@ const SCENE_PALETTES = [
   { sky1: "#09171A", sky2: "#11333A", keyLight: "#34D399", rim: "#F59E0B", accent: "#F43F5E" },
   { sky1: "#1A0D10", sky2: "#33141B", keyLight: "#EF4444", rim: "#FBBF24", accent: "#38BDF8" },
 ];
-
-const BLOCKED_META_TEXT_RE =
-  /\b(19[0-8]\d|vintage|antique|retro|classic\s+ford|model\s+t|california\s+plate|boat|marine|yacht|harbor|chevron|texaco|newspaper|magazine|article|manicure|latte|poster|meme|cartoon|comic|bullying|protest)\b/i;
 
 function escapeXml(str: string): string {
   return str
@@ -45,10 +64,26 @@ function wrapText(text: string, maxChars: number, maxLines: number): string[] {
  */
 async function verifyVisualRelevance(
   imagePath: string,
-  expectedVisual: string
+  expectedVisual: string,
+  visualStyle: VisualStyle = "cartoon_3d"
 ): Promise<boolean> {
   const geminiKey = getVaultSecret("gemini_api_key", "GEMINI_API_KEY");
   if (!geminiKey || !fs.existsSync(imagePath)) return true;
+
+  const isCartoon = visualStyle !== "cinematic_realistic";
+  const styleInstruction = isCartoon
+    ? `Evaluate strictly whether this image is a clean, vibrant cartoon/illustrated visual suitable for an Indian Instagram Reel scene: "${expectedVisual}".
+You MUST REJECT (relevant: false) if ANY of these apply:
+1) Plain real-world photograph when a cartoon/illustration was requested, or vintage/antique clutter,
+2) Newspaper page, printed article, book page, poster, meme, or prominent readable text/watermarks,
+3) Off-topic subject that does NOT depict "${expectedVisual}".`
+    : `Evaluate strictly whether this image is clean, modern B-roll for a contemporary Indian Instagram Reel scene: "${expectedVisual}".
+You MUST REJECT (relevant: false) if ANY of these apply:
+1) Vintage, antique, or pre-2000s vehicle (e.g. 1920s–1980s old car) or clearly visible US/California license plate,
+2) Boat, yacht, ship, or marine fuel dock,
+3) US/foreign gas station signage (Chevron, Texaco, Shell USA, etc.),
+4) Newspaper page, printed article, book page, poster, meme, or prominent readable English text/signs,
+5) Off-topic subject that does NOT depict "${expectedVisual}".`;
 
   try {
     const resizedBuf = await sharp(imagePath)
@@ -68,13 +103,7 @@ async function verifyVisualRelevance(
             parts: [
               { inlineData: { mimeType: "image/jpeg", data: b64 } },
               {
-                text: `Evaluate strictly whether this image is clean, modern B-roll for a contemporary Indian Instagram Reel scene: "${expectedVisual}".
-You MUST REJECT (relevant: false) if ANY of these apply:
-1) Vintage, antique, or pre-2000s vehicle (e.g. 1920s–1980s old car) or clearly visible US/California license plate,
-2) Boat, yacht, ship, or marine fuel dock,
-3) US/foreign gas station signage (Chevron, Texaco, Shell USA, etc.),
-4) Newspaper page, printed article, book page, poster, meme, or prominent readable English text/signs,
-5) Off-topic subject that does NOT depict "${expectedVisual}".
+                text: `${styleInstruction}
 Return ONLY JSON: {"relevant": true|false, "reason": "short"}`,
               },
             ],
@@ -210,14 +239,22 @@ export async function fetchOpenversePortraitPhoto(
   keywords: string,
   visualPrompt: string,
   outPngPath: string,
-  usedAssetIds: Set<string>
+  usedAssetIds: Set<string>,
+  visualStyle?: VisualStyle
 ): Promise<string | null> {
+  const style = resolveVisualStyle(visualStyle);
+  const isCartoon = style !== "cinematic_realistic";
   const cleanKw = keywords.replace(/[,;|]/g, " ").trim();
-  const queries = [
-    `modern ${cleanKw}`,
-    cleanKw,
-    `india ${cleanKw.split(/\s+/).slice(0, 2).join(" ")}`,
-  ].filter((q) => q.trim().length > 3);
+  const shortKw = cleanKw.split(/\s+/).slice(0, 2).join(" ");
+  const queries = (
+    isCartoon
+      ? [
+          `3d cartoon ${cleanKw}`,
+          `cartoon illustration ${shortKw}`,
+          `vector cartoon ${shortKw}`,
+        ]
+      : [`modern ${cleanKw}`, cleanKw, `india ${shortKw}`]
+  ).filter((q) => q.trim().length > 3);
 
   for (const q of queries) {
     try {
@@ -242,7 +279,8 @@ export async function fetchOpenversePortraitPhoto(
         const metaText = `${item.title || ""} ${(item.tags || [])
           .map((t) => t.name || "")
           .join(" ")} ${item.url}`;
-        if (BLOCKED_META_TEXT_RE.test(metaText)) continue;
+        if (BASE_BLOCKED_META_TEXT_RE.test(metaText)) continue;
+        if (!isCartoon && REALISTIC_ONLY_BLOCKED_RE.test(metaText)) continue;
 
         const assetKey = `openverse:${item.id || item.url}`;
         if (usedAssetIds.has(assetKey)) continue;
@@ -258,7 +296,7 @@ export async function fetchOpenversePortraitPhoto(
           if (buf.length < 25_000) continue;
 
           await sharp(buf).resize(720, 1280, { fit: "cover" }).jpeg().toFile(tmpCheck);
-          const relevant = await verifyVisualRelevance(tmpCheck, visualPrompt || cleanKw);
+          const relevant = await verifyVisualRelevance(tmpCheck, visualPrompt || cleanKw, style);
           if (!relevant) {
             usedAssetIds.add(assetKey);
             continue;
@@ -266,7 +304,7 @@ export async function fetchOpenversePortraitPhoto(
 
           await sharp(buf)
             .resize(1320, 2346, { fit: "cover" })
-            .modulate({ brightness: 0.78, saturation: 1.15 })
+            .modulate({ brightness: isCartoon ? 0.94 : 0.78, saturation: isCartoon ? 1.18 : 1.15 })
             .png()
             .toFile(outPngPath);
           usedAssetIds.add(assetKey);
@@ -290,8 +328,20 @@ export async function fetchOpenversePortraitPhoto(
 
 export async function generateAiSceneBackground(
   prompt: string,
-  outPath: string
+  outPath: string,
+  visualStyle?: VisualStyle
 ): Promise<boolean> {
+  const style = resolveVisualStyle(visualStyle);
+  const fullPrompt = `${STYLE_PROMPT_PREFIXES[style]} Scene: ${prompt}`;
+  const isCartoon = style !== "cinematic_realistic";
+  const savePng = async (rawBuf: Buffer) => {
+    await sharp(rawBuf)
+      .resize(1320, 2346, { fit: "cover" })
+      .modulate({ brightness: isCartoon ? 0.96 : 0.88, saturation: isCartoon ? 1.16 : 1.12 })
+      .png()
+      .toFile(outPath);
+  };
+
   const geminiKey = getVaultSecret("gemini_api_key", "GEMINI_API_KEY");
   if (geminiKey) {
     const imageModels = [
@@ -310,11 +360,7 @@ export async function generateAiSceneBackground(
           body: JSON.stringify({
             contents: [
               {
-                parts: [
-                  {
-                    text: `Modern contemporary Indian lifestyle cinematic vertical 9:16 scene, dramatic lighting, NO text, NO watermark. Scene: ${prompt}`,
-                  },
-                ],
+                parts: [{ text: fullPrompt }],
               },
             ],
             generationConfig: {
@@ -322,6 +368,7 @@ export async function generateAiSceneBackground(
               imageConfig: { aspectRatio: "9:16" },
             },
           }),
+          signal: AbortSignal.timeout(25_000),
         });
 
         if (!res.ok) continue;
@@ -336,19 +383,60 @@ export async function generateAiSceneBackground(
           (p) => p.inlineData?.data
         );
         if (imgPart?.inlineData?.data) {
-          const rawBuf = Buffer.from(imgPart.inlineData.data, "base64");
-          await sharp(rawBuf)
-            .resize(1320, 2346, { fit: "cover" })
-            .modulate({ brightness: 0.88, saturation: 1.12 })
-            .png()
-            .toFile(outPath);
+          await savePng(Buffer.from(imgPart.inlineData.data, "base64"));
           return true;
         }
       } catch {
-        // Fallback
+        // Try next model
       }
     }
   }
+
+  const openaiKey = getVaultSecret("openai_api_key", "OPENAI_API_KEY");
+  if (openaiKey) {
+    const openAiSpecs: Array<{ model: string; size: string; extra: Record<string, unknown> }> = [
+      { model: "gpt-image-1", size: "1024x1536", extra: { quality: "medium" } },
+      { model: "dall-e-3", size: "1024x1792", extra: { response_format: "b64_json" } },
+    ];
+    for (const spec of openAiSpecs) {
+      try {
+        const res = await fetch("https://api.openai.com/v1/images/generations", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${openaiKey}`,
+          },
+          body: JSON.stringify({
+            model: spec.model,
+            prompt: fullPrompt,
+            n: 1,
+            size: spec.size,
+            ...spec.extra,
+          }),
+          signal: AbortSignal.timeout(35_000),
+        });
+        if (!res.ok) continue;
+        const json = (await res.json()) as {
+          data?: Array<{ b64_json?: string; url?: string }>;
+        };
+        const first = json.data?.[0];
+        if (first?.b64_json) {
+          await savePng(Buffer.from(first.b64_json, "base64"));
+          return true;
+        }
+        if (first?.url) {
+          const dl = await fetch(first.url, { signal: AbortSignal.timeout(20_000) });
+          if (dl.ok) {
+            await savePng(Buffer.from(await dl.arrayBuffer()));
+            return true;
+          }
+        }
+      } catch {
+        // Fallback cleanly
+      }
+    }
+  }
+
   return false;
 }
 
@@ -405,16 +493,19 @@ export async function generateUniqueSceneBackdrop(
   scene: SceneItem,
   index: number,
   outPath: string,
-  usedAssetIds: Set<string>
+  usedAssetIds: Set<string>,
+  visualStyle?: VisualStyle
 ): Promise<{ sourceType: "ai_image" | "openverse_photo" | "atmospheric_fallback"; assetKey: string }> {
   ensureDataDirs();
+  const style = resolveVisualStyle(visualStyle);
 
   const gotAi = await generateAiSceneBackground(
     scene.visualPrompt || scene.onScreenText || "Modern Indian city night lifestyle",
-    outPath
+    outPath,
+    style
   );
   if (gotAi && fs.existsSync(outPath)) {
-    const assetKey = `ai:${index}:${Date.now()}`;
+    const assetKey = `ai:${style}:${index}:${Date.now()}`;
     usedAssetIds.add(assetKey);
     return { sourceType: "ai_image", assetKey };
   }
@@ -423,7 +514,8 @@ export async function generateUniqueSceneBackdrop(
     scene.stockKeywords || scene.visualPrompt || "modern indian city lifestyle",
     scene.visualPrompt || scene.onScreenText || "",
     outPath,
-    usedAssetIds
+    usedAssetIds,
+    style
   );
   if (photoKey && fs.existsSync(outPath)) {
     return { sourceType: "openverse_photo", assetKey: photoKey };

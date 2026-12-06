@@ -40,6 +40,7 @@ export default function SettingsPage() {
     public_media_base_url: "",
     preferred_ai_provider: "auto",
     preferred_tts_provider: "auto",
+    default_visual_style: "cartoon_3d",
     app_base_url: "https://instapulse-studio-production.up.railway.app",
   });
 
@@ -533,7 +534,7 @@ export default function SettingsPage() {
             Engine Defaults & Safety Guardrails
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <div>
               <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
                 Preferred AI Engine
@@ -566,6 +567,23 @@ export default function SettingsPage() {
                 <option value="elevenlabs">ElevenLabs</option>
                 <option value="openai">OpenAI TTS</option>
                 <option value="local_sapi">Local TTS (Offline)</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
+                Default Reel Visual Style
+              </label>
+              <select
+                value={settings.default_visual_style}
+                onChange={(e) =>
+                  setSettings((s) => ({ ...s, default_visual_style: e.target.value }))
+                }
+                className="studio-input w-full px-3 py-2 text-xs"
+              >
+                <option value="cartoon_3d">3D Pixar / Animated Cartoon</option>
+                <option value="cartoon_2d">2D Cartoon / Comic Art</option>
+                <option value="anime">Anime / Cel-Shaded</option>
+                <option value="cinematic_realistic">Realistic B-Roll &amp; Photos</option>
               </select>
             </div>
           </div>

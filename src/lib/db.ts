@@ -330,6 +330,7 @@ function seedDefaults(db: DatabaseSync): void {
     analytics_sync_interval_hours: "6",
     preferred_ai_provider: "auto",
     preferred_tts_provider: "auto",
+    default_visual_style: "cartoon_3d",
     app_base_url: defaultAppUrl,
     public_media_base_url: defaultPublicMedia,
   };

@@ -50,6 +50,7 @@ export async function GET(req: NextRequest) {
       public_media_base_url: resolvePublicMediaBaseUrl() || effectiveBase,
       preferred_ai_provider: getSetting("preferred_ai_provider", "auto"),
       preferred_tts_provider: getSetting("preferred_tts_provider", "auto"),
+      default_visual_style: getSetting("default_visual_style", "cartoon_3d"),
       app_base_url: effectiveBase,
     },
   });
@@ -81,6 +82,7 @@ export async function POST(req: NextRequest) {
         "public_media_base_url",
         "preferred_ai_provider",
         "preferred_tts_provider",
+        "default_visual_style",
         "app_base_url",
       ];
       for (const key of allowed) {

@@ -305,3 +305,8 @@ test("sanitizeAccessToken strips quotes, Bearer prefix, and OAuth fragment junk"
 test("autopilot defaults to broad trending_all mode for max reach", () => {
   assert.equal(getSetting("autopilot_content_mode", "trending_all"), "trending_all");
 });
+
+test("visual style defaults to 3D Pixar cartoon across config and settings", () => {
+  assert.equal(DEFAULT_EDITOR_CONFIG.visualStyle, "cartoon_3d");
+  assert.equal(getSetting("default_visual_style", "cartoon_3d"), "cartoon_3d");
+});

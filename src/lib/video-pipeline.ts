@@ -9,12 +9,12 @@ import {
   generateSceneGfxOverlay,
   generateUniqueSceneBackdrop,
 } from "./ai-visuals";
-import { getDb, logAudit } from "./db";
+import { getDb, getSetting, logAudit } from "./db";
 import { buildCombinedMusicAndSfxBed } from "./sound-fx";
 import { MEDIA_DIRS, ensureDataDirs, resolveSafeMediaPath, toRelativeDataPath } from "./storage";
 import { generateAssSubtitles } from "./subtitles";
 import { probeAudioDuration, type SceneAudioTiming } from "./tts";
-import type { EditorConfig, SceneItem, WordTiming } from "./types";
+import type { EditorConfig, SceneItem, VisualStyle, WordTiming } from "./types";
 
 const execFileAsync = promisify(execFile);
 
@@ -22,6 +22,7 @@ export const DEFAULT_EDITOR_CONFIG: EditorConfig = {
   aspectRatio: "9:16",
   resolution: "1080x1920",
   fps: 30,
+  visualStyle: "cartoon_3d",
   colorFilter: "vibrant",
   vignette: true,
   kenBurns: true,
@@ -127,14 +128,19 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
     const parsedConfig = project.editor_config_json
       ? JSON.parse(String(project.editor_config_json))
       : {};
+    const defaultVisualStyle =
+      (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d";
     const editorConfig: EditorConfig = {
       ...DEFAULT_EDITOR_CONFIG,
+      visualStyle: defaultVisualStyle,
       ...parsedConfig,
       subtitles: {
         ...DEFAULT_EDITOR_CONFIG.subtitles,
         ...(parsedConfig.subtitles || {}),
       },
     };
+    const effectiveVisualStyle: VisualStyle = editorConfig.visualStyle || defaultVisualStyle;
+    const isCartoonStyle = effectiveVisualStyle !== "cinematic_realistic";
 
     const effectiveScenes: SceneItem[] =
       scenes.length > 0
@@ -273,7 +279,7 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
         visualAssetsUsed.push(`upload:${path.basename(safeClip)}`);
       }
 
-      if (!isCreamBreak && !isVideo && !isImage) {
+      if (!isCreamBreak && !isVideo && !isImage && !isCartoonStyle) {
         const pexelsOut = path.join(MEDIA_DIRS.temp, `pexels-${projectId}-${i}-${Date.now()}.mp4`);
         const pexelsKey = await fetchPexelsVerticalVideo(
           scene.stockKeywords || scene.visualPrompt || scene.onScreenText || "",
@@ -288,7 +294,7 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
         }
       }
 
-      if (!isCreamBreak && !isVideo && !isImage) {
+      if (!isCreamBreak && !isVideo && !isImage && !isCartoonStyle) {
         const pixabayOut = path.join(MEDIA_DIRS.temp, `pixabay-${projectId}-${i}-${Date.now()}.mp4`);
         const pixabayKey = await fetchPixabayStockVideo(
           scene.stockKeywords || scene.visualPrompt || scene.onScreenText || "",
@@ -313,7 +319,13 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       } else if (!isVideo && !bgPath) {
         const backdropPath = path.join(MEDIA_DIRS.temp, `bg-${projectId}-${i}-${Date.now()}.png`);
         tempFiles.push(backdropPath);
-        const bgRes = await generateUniqueSceneBackdrop(scene, i, backdropPath, usedAssetIds);
+        const bgRes = await generateUniqueSceneBackdrop(
+          scene,
+          i,
+          backdropPath,
+          usedAssetIds,
+          effectiveVisualStyle
+        );
         bgPath = backdropPath;
         visualAssetsUsed.push(bgRes.assetKey);
       }
@@ -379,7 +391,7 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
           cameraMotion,
           "setsar=1",
           colorExpr,
-          isCreamBreak ? "" : "noise=alls=5:allf=t",
+          isCreamBreak || isCartoonStyle ? "" : "noise=alls=5:allf=t",
         ]
           .filter(Boolean)
           .join(",");

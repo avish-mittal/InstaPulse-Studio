@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getDb, logAudit } from "@/lib/db";
+import { getDb, getSetting, logAudit } from "@/lib/db";
 import { getActiveAccount } from "@/lib/instagram-api";
+import type { VisualStyle } from "@/lib/types";
 import { DEFAULT_EDITOR_CONFIG } from "@/lib/video-pipeline";
 
 function hydrateProject(row: Record<string, unknown>) {
@@ -68,7 +69,13 @@ export async function POST(req: NextRequest) {
             backgroundColor: "#0F172A",
           }
         ),
-        JSON.stringify(body.editor_config || DEFAULT_EDITOR_CONFIG),
+        JSON.stringify(
+          body.editor_config || {
+            ...DEFAULT_EDITOR_CONFIG,
+            visualStyle:
+              (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d",
+          }
+        ),
         JSON.stringify(body.source_clips || []),
         now,
         now

@@ -99,10 +99,13 @@ export interface SubtitleStyle {
   enabled: boolean;
 }
 
+export type VisualStyle = "cartoon_3d" | "cartoon_2d" | "anime" | "cinematic_realistic";
+
 export interface EditorConfig {
   aspectRatio: "9:16";
   resolution: "1080x1920";
   fps: 30;
+  visualStyle?: VisualStyle;
   colorFilter: "none" | "cinematic" | "vibrant" | "warm" | "cool";
   vignette: boolean;
   kenBurns: boolean;

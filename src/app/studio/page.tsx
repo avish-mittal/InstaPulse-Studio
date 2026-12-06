@@ -84,6 +84,9 @@ export default function StudioPage() {
   const [topicInput, setTopicInput] = useState("");
   const [angleInput, setAngleInput] = useState("");
   const [durationSec, setDurationSec] = useState(26);
+  const [visualStyle, setVisualStyle] = useState<
+    "cartoon_3d" | "cartoon_2d" | "anime" | "cinematic_realistic"
+  >("cartoon_3d");
   const [genBusy, setGenBusy] = useState(false);
 
   // Tabs
@@ -108,10 +111,23 @@ export default function StudioPage() {
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadData = async (preferredId?: string) => {
-    const [pRes, aRes] = await Promise.all([
+    const [pRes, aRes, sRes] = await Promise.all([
       fetch("/api/projects", { cache: "no-store" }),
       fetch("/api/audio", { cache: "no-store" }),
+      fetch("/api/settings", { cache: "no-store" }),
     ]);
+    if (sRes.ok) {
+      const sData = await sRes.json();
+      const defStyle = sData.settings?.default_visual_style;
+      if (
+        defStyle === "cartoon_3d" ||
+        defStyle === "cartoon_2d" ||
+        defStyle === "anime" ||
+        defStyle === "cinematic_realistic"
+      ) {
+        setVisualStyle(defStyle);
+      }
+    }
     if (aRes.ok) {
       const aData = await aRes.json();
       setAudioTracks(aData.tracks || []);
@@ -159,6 +175,7 @@ export default function StudioPage() {
           topic: topicInput,
           angle: angleInput,
           durationSec,
+          visualStyle,
           saveProject: true,
         }),
       });
@@ -445,6 +462,24 @@ export default function StudioPage() {
               onChange={(e) => setAngleInput(e.target.value)}
               className="studio-input w-full px-3 py-2 text-xs sm:w-36"
             />
+            <select
+              value={visualStyle}
+              onChange={(e) =>
+                setVisualStyle(
+                  e.target.value as
+                    | "cartoon_3d"
+                    | "cartoon_2d"
+                    | "anime"
+                    | "cinematic_realistic"
+                )
+              }
+              className="studio-input px-3 py-2 text-xs"
+            >
+              <option value="cartoon_3d">3D Pixar Cartoon</option>
+              <option value="cartoon_2d">2D Cartoon</option>
+              <option value="anime">Anime Art</option>
+              <option value="cinematic_realistic">Realistic</option>
+            </select>
             <select
               value={durationSec}
               onChange={(e) => setDurationSec(Number(e.target.value))}
