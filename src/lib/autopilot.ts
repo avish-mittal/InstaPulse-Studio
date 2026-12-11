@@ -24,6 +24,7 @@ import { DEFAULT_EDITOR_CONFIG, renderReelProject } from "./video-pipeline";
 
 declare global {
   var __instapulseAutopilotRunning: boolean | undefined;
+  var __instapulseAutopilotStartedAt: number | undefined;
 }
 
 export interface AutopilotStatus {
@@ -39,7 +40,34 @@ export interface AutopilotStatus {
   lastError: string;
 }
 
+export function resetAutopilotState(reason = "Reset by user"): AutopilotStatus {
+  globalThis.__instapulseAutopilotRunning = false;
+  globalThis.__instapulseAutopilotStartedAt = undefined;
+  setSetting("autopilot_last_status", "idle");
+  setSetting("autopilot_last_step", reason);
+  setSetting("autopilot_last_error", "");
+  return getAutopilotStatus();
+}
+
 export function getAutopilotStatus(): AutopilotStatus {
+  // Auto-recover if an in-memory run has been stalled > 5 minutes or server restarted mid-cycle
+  if (
+    globalThis.__instapulseAutopilotRunning &&
+    globalThis.__instapulseAutopilotStartedAt &&
+    Date.now() - globalThis.__instapulseAutopilotStartedAt > 300_000
+  ) {
+    globalThis.__instapulseAutopilotRunning = false;
+    globalThis.__instapulseAutopilotStartedAt = undefined;
+    setSetting("autopilot_last_status", "failed");
+    setSetting("autopilot_last_error", "Auto-Pilot cycle timed out after 5 minutes and was reset.");
+  } else if (
+    !globalThis.__instapulseAutopilotRunning &&
+    getSetting("autopilot_last_status", "idle") === "running"
+  ) {
+    setSetting("autopilot_last_status", "idle");
+    setSetting("autopilot_last_step", "Previous run interrupted (ready to run again)");
+  }
+
   const mode = getSetting("autopilot_content_mode", "trending_all");
   return {
     enabled: getSetting("autopilot_enabled", "true") === "true",
@@ -110,6 +138,7 @@ export async function runAutopilotCycle(): Promise<{
   resolveAiProvider();
 
   globalThis.__instapulseAutopilotRunning = true;
+  globalThis.__instapulseAutopilotStartedAt = Date.now();
   const setStep = (step: string) => {
     setSetting("autopilot_last_status", "running");
     setSetting("autopilot_last_step", step);
@@ -475,5 +504,6 @@ export async function runAutopilotCycle(): Promise<{
     throw err;
   } finally {
     globalThis.__instapulseAutopilotRunning = false;
+    globalThis.__instapulseAutopilotStartedAt = undefined;
   }
 }

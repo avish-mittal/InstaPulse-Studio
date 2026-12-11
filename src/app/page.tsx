@@ -467,6 +467,24 @@ export default function CommandCenterPage() {
                   {data.calendarStats.pendingApproval}
                 </span>
               </Link>
+              {autopilot?.running && (
+                <button
+                  onClick={async () => {
+                    const res = await fetch("/api/autopilot", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ action: "reset" }),
+                    });
+                    if (res.ok) {
+                      const json = await res.json();
+                      setAutopilot(json.autopilot);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.12] bg-[#17171C] px-3 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
+                >
+                  Reset
+                </button>
+              )}
               <button
                 onClick={handleRunAutopilot}
                 disabled={Boolean(autopilot?.running)}

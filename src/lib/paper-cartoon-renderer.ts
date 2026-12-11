@@ -18,8 +18,14 @@ import type {
 
 const WIDTH = 1080;
 const HEIGHT = 1920;
-const FPS = 30;
+const RENDER_WIDTH = 720;
+const RENDER_HEIGHT = 1280;
+const FPS = 24;
 const GROUND_Y = 1525;
+
+// Keep libvips/sharp memory footprint tiny inside constrained containers (e.g., Railway 512MB)
+sharp.cache(false);
+sharp.concurrency(1);
 
 function esc(s: string): string {
   return s
@@ -1129,7 +1135,7 @@ function renderTornPaperSubtitle(
     <g transform="translate(540, 1620) rotate(${chunk.tiltDeg.toFixed(2)}) scale(${scale.toFixed(3)})">
       <path d="${tornPath}" fill="#000000" opacity="0.34" transform="translate(6, 12)" />
       <path d="${tornPath}" fill="#F6F2EA" stroke="#E2DCD0" stroke-width="2" />
-      <text x="0" y="21" text-anchor="middle" font-family="Impact, Bahnschrift, 'Arial Black', sans-serif" font-size="58" font-weight="900" letter-spacing="1.2">
+      <text x="0" y="21" text-anchor="middle" font-family="Impact, Bahnschrift, 'Arial Black', 'DejaVu Sans', 'Noto Sans', sans-serif" font-size="58" font-weight="900" letter-spacing="1.2">
         ${tspans}
       </text>
     </g>`;
@@ -1215,7 +1221,7 @@ function buildFrameSvg(input: {
 
   const subSvg = renderTornPaperSubtitle(input.subChunk, input.tGlobal);
 
-  return `<svg width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
+  return `<svg width="${RENDER_WIDTH}" height="${RENDER_HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" xmlns="http://www.w3.org/2000/svg">
     ${bodySvg}
     ${subSvg}
   </svg>`;
@@ -1295,7 +1301,7 @@ export async function renderPaperCartoonVideo(input: {
     cursor += dur;
   }
 
-  // Spawn FFmpeg receiving raw RGBA 1080x1920@30fps on stdin, compositing paper grain PNG on top
+  // Spawn FFmpeg receiving raw RGBA 720x1280@24fps on stdin, upscaling cleanly to 1080x1920@30fps + paper grain overlay
   await new Promise<void>((resolve, reject) => {
     const ff = spawn(
       "ffmpeg",
@@ -1306,7 +1312,7 @@ export async function renderPaperCartoonVideo(input: {
         "-pix_fmt",
         "rgba",
         "-s",
-        `${WIDTH}x${HEIGHT}`,
+        `${RENDER_WIDTH}x${RENDER_HEIGHT}`,
         "-r",
         String(FPS),
         "-i",
@@ -1316,31 +1322,53 @@ export async function renderPaperCartoonVideo(input: {
         "-i",
         grainPath,
         "-filter_complex",
-        "[0:v][1:v]overlay=0:0:shortest=1,format=yuv420p[v]",
+        "[0:v]scale=1080:1920:flags=lanczos[up];[up][1:v]overlay=0:0:shortest=1,fps=30,format=yuv420p[v]",
         "-map",
         "[v]",
         "-t",
         totalDur.toFixed(3),
+        "-threads",
+        "2",
         "-c:v",
         "libx264",
         "-preset",
         "veryfast",
         "-crf",
-        "20",
+        "21",
         "-pix_fmt",
         "yuv420p",
+        "-movflags",
+        "+faststart",
         input.outVideoPath,
       ],
       { stdio: ["pipe", "ignore", "pipe"] }
     );
+
+    let settled = false;
+    const renderTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        ff.kill("SIGKILL");
+        reject(new Error("Paper cartoon render timed out after 120s."));
+      }
+    }, 120_000);
 
     let stderrBuf = "";
     ff.stderr?.on("data", (d) => {
       stderrBuf += d.toString();
       if (stderrBuf.length > 4000) stderrBuf = stderrBuf.slice(-4000);
     });
-    ff.on("error", reject);
+    ff.on("error", (err) => {
+      clearTimeout(renderTimer);
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
     ff.on("close", (code) => {
+      clearTimeout(renderTimer);
+      if (settled) return;
+      settled = true;
       if (code === 0) resolve();
       else reject(new Error(`Paper cartoon FFmpeg failed (${code}): ${stderrBuf.slice(-400)}`));
     });
@@ -1348,6 +1376,7 @@ export async function renderPaperCartoonVideo(input: {
     (async () => {
       try {
         for (let frame = 0; frame < totalFrames; frame++) {
+          if (settled) break;
           const tGlobal = frame / FPS;
           const active =
             timeline.find((s) => tGlobal >= s.startSec && tGlobal < s.endSec) ||
@@ -1375,11 +1404,19 @@ export async function renderPaperCartoonVideo(input: {
           if (!ff.stdin.write(rawBuf)) {
             await new Promise<void>((r) => ff.stdin.once("drain", r));
           }
+          // Yield to Node event loop periodically so API health/status polls never stall
+          if (frame % 12 === 11) {
+            await new Promise<void>((r) => setImmediate(r));
+          }
         }
         ff.stdin.end();
       } catch (err) {
-        ff.kill("SIGKILL");
-        reject(err);
+        clearTimeout(renderTimer);
+        if (!settled) {
+          settled = true;
+          ff.kill("SIGKILL");
+          reject(err);
+        }
       }
     })();
   });

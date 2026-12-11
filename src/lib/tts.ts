@@ -444,6 +444,7 @@ async function synthesizeSingleGeminiSegment(input: {
               },
             },
           }),
+          signal: AbortSignal.timeout(25_000),
         });
 
         const json = (await res.json()) as {

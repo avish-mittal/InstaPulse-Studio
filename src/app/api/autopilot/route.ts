@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { NextRequest, NextResponse } from "next/server";
-import { getAutopilotStatus, runAutopilotCycle } from "@/lib/autopilot";
+import { getAutopilotStatus, resetAutopilotState, runAutopilotCycle } from "@/lib/autopilot";
 import { setSetting } from "@/lib/db";
 import { ensureAccountBootstrappedFromEnv } from "@/lib/instagram-api";
 import { ensureSchedulerStarted } from "@/lib/scheduler";
@@ -22,13 +22,17 @@ export async function POST(req: NextRequest) {
   ensureSchedulerStarted();
   try {
     const body = (await req.json().catch(() => ({}))) as {
-      action?: "run_now" | "update_config";
+      action?: "run_now" | "update_config" | "reset";
       enabled?: boolean;
       autoPublish?: boolean;
       contentMode?: "trending_all" | "niche";
       intervalHours?: number;
       targetQueue?: number;
     };
+
+    if (body.action === "reset") {
+      return NextResponse.json({ ok: true, autopilot: resetAutopilotState() });
+    }
 
     if (body.action === "update_config") {
       if (typeof body.enabled === "boolean") {

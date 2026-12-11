@@ -586,9 +586,11 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
 
     const finalOut = path.join(MEDIA_DIRS.renders, `reel-${projectId}-${Date.now()}.mp4`);
     const ffArgs: string[] = ["-y", "-i", stitchedVideo];
-    const filterChains: string[] = [
-      videoChain ? `[0:v]${videoChain}[vfinal]` : `[0:v]null[vfinal]`,
-    ];
+    const filterChains: string[] = [];
+    const needsVideoFilter = Boolean(videoChain);
+    if (needsVideoFilter) {
+      filterChains.push(`[0:v]${videoChain}[vfinal]`);
+    }
 
     if (voAbsPath) ffArgs.push("-i", voAbsPath);
     if (bedPath) ffArgs.push("-i", bedPath);
@@ -610,26 +612,34 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       audioMap = "[afinal]";
     }
 
-    ffArgs.push("-filter_complex", filterChains.join(";"));
-    ffArgs.push("-map", "[vfinal]");
+    if (filterChains.length > 0) {
+      ffArgs.push("-filter_complex", filterChains.join(";"));
+    }
+    ffArgs.push("-map", needsVideoFilter ? "[vfinal]" : "0:v:0");
     if (audioMap) {
       ffArgs.push("-map", audioMap);
     }
 
-    ffArgs.push(
-      "-t",
-      String(finalDur),
-      "-c:v",
-      "libx264",
-      "-preset",
-      "medium",
-      "-crf",
-      "20",
-      "-pix_fmt",
-      "yuv420p",
-      "-movflags",
-      "+faststart"
-    );
+    if (needsVideoFilter) {
+      ffArgs.push(
+        "-t",
+        String(finalDur),
+        "-threads",
+        "2",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "21",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart"
+      );
+    } else {
+      ffArgs.push("-t", String(finalDur), "-c:v", "copy", "-movflags", "+faststart");
+    }
 
     if (audioMap) {
       ffArgs.push("-c:a", "aac", "-b:a", "192k", "-ar", "44100");
@@ -638,7 +648,7 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
     }
 
     ffArgs.push(finalOut);
-    await execFileAsync("ffmpeg", ffArgs);
+    await execFileAsync("ffmpeg", ffArgs, { timeout: 120_000 });
 
     const renderedRel = toRelativeDataPath(finalOut);
     const renderedDuration = await probeAudioDuration(finalOut);

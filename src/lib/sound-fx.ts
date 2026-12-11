@@ -13,6 +13,7 @@ const execFileAsync = promisify(execFile);
 export async function fetchCuratedBackgroundMusic(moodQuery = "energetic hip hop beat"): Promise<string | null> {
   ensureDataDirs();
   const cachedDir = MEDIA_DIRS.audio;
+  const startMs = Date.now();
   const slug =
     moodQuery
       .toLowerCase()
@@ -21,15 +22,16 @@ export async function fetchCuratedBackgroundMusic(moodQuery = "energetic hip hop
       .slice(0, 28) || "beat";
 
   const queries = Array.from(
-    new Set([moodQuery, "upbeat hip hop beat", "energetic electronic beat", "lofi chill beat", "cinematic tension beat"])
-  );
+    new Set([moodQuery, "lofi chill beat"])
+  ).slice(0, 2);
 
   for (const q of queries) {
+    if (Date.now() - startMs > 10_000) break;
     try {
-      const url = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&page_size=8`;
+      const url = `https://api.openverse.org/v1/audio/?q=${encodeURIComponent(q)}&page_size=5`;
       const res = await fetch(url, {
         headers: { "User-Agent": "InstaPulseStudio/1.0" },
-        signal: AbortSignal.timeout(10_000),
+        signal: AbortSignal.timeout(5_000),
       });
       if (!res.ok) continue;
       const json = (await res.json()) as {
@@ -38,8 +40,8 @@ export async function fetchCuratedBackgroundMusic(moodQuery = "energetic hip hop
       const eligible = (json.results || []).filter(
         (t) => Boolean(t.url) && (t.duration || 0) >= 15_000
       );
-      // Shuffle slightly so repeated runs don't keep grabbing the identical top track
-      for (const track of eligible.sort(() => Math.random() - 0.5)) {
+      for (const track of eligible.sort(() => Math.random() - 0.5).slice(0, 3)) {
+        if (Date.now() - startMs > 10_000) break;
         const trackFile = `ov-music-${slug}-${track.id || Date.now()}.mp3`;
         const outPath = path.join(cachedDir, trackFile);
         if (fs.existsSync(outPath) && fs.statSync(outPath).size > 40_000) {
@@ -48,7 +50,7 @@ export async function fetchCuratedBackgroundMusic(moodQuery = "energetic hip hop
         try {
           const dl = await fetch(track.url!, {
             headers: { "User-Agent": "InstaPulseStudio/1.0" },
-            signal: AbortSignal.timeout(15_000),
+            signal: AbortSignal.timeout(6_000),
           });
           if (!dl.ok) continue;
           const buf = Buffer.from(await dl.arrayBuffer());
