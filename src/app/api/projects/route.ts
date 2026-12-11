@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
           body.editor_config || {
             ...DEFAULT_EDITOR_CONFIG,
             visualStyle:
-              (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d",
+              (getSetting("default_visual_style", "paper_cartoon_2d") as VisualStyle) || "paper_cartoon_2d",
           }
         ),
         JSON.stringify(body.source_clips || []),

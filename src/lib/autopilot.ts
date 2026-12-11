@@ -171,14 +171,15 @@ export async function runAutopilotCycle(): Promise<{
     }
 
     const visualStyle =
-      (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d";
+      (getSetting("default_visual_style", "paper_cartoon_2d") as VisualStyle) ||
+      "paper_cartoon_2d";
 
     setStep(`4/9 Writing Hinglish script, scenes & SEO for "${chosenIdea.title}"`);
     let pkg = await generateFullReelPackage({
       accountId: account.id,
       topic: chosenIdea.topic || chosenIdea.title,
       angle: chosenIdea.angle,
-      durationSec: 22,
+      durationSec: visualStyle === "paper_cartoon_2d" ? 16 : 22,
       visualStyle,
     });
 
@@ -193,6 +194,7 @@ export async function runAutopilotCycle(): Promise<{
         caption: pkg.caption,
         hashtags: pkg.hashtags || [],
         seoKeywords: pkg.seoKeywords || [],
+        visualStyle,
       });
 
       const weakIssues: string[] = [];
@@ -358,8 +360,16 @@ export async function runAutopilotCycle(): Promise<{
       const retryVo = await generateVoiceover({
         projectId,
         text: pkg.script,
-        engine: "local_sapi",
-      });
+        spokenText: pkg.spokenScriptDevanagari,
+        scenes: (pkg.scenes || []) as SceneItem[],
+        engine: "edge_tts",
+      }).catch(() =>
+        generateVoiceover({
+          projectId,
+          text: pkg.script,
+          engine: "local_sapi",
+        })
+      );
       db.prepare(
         "UPDATE reel_projects SET voiceover_path = ?, voiceover_engine = ?, voiceover_duration_sec = ? WHERE id = ?"
       ).run(retryVo.relativePath, retryVo.engine, retryVo.durationSec, projectId);

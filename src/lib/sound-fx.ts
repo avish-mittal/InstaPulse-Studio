@@ -75,7 +75,7 @@ export async function fetchCuratedBackgroundMusic(moodQuery = "energetic hip hop
 }
 
 /**
- * Fallback musical 120 BPM beat synthesizer if offline and no cached music exists.
+ * Fallback warm lo-fi acoustic chord bed if offline and no cached music exists.
  */
 export async function generateBeatSyncedTrack(
   durationSec: number,
@@ -83,31 +83,26 @@ export async function generateBeatSyncedTrack(
 ): Promise<string> {
   ensureDataDirs();
   const dur = Math.max(3, Number(durationSec.toFixed(2)));
-  const kick = "0.52*sin(2*PI*(48+75*exp(-28*mod(t,0.5)))*mod(t,0.5))*exp(-11*mod(t,0.5))*lt(mod(t,1.0),0.45)";
-  const sub = "0.22*sin(2*PI*55*t)*exp(-2.2*mod(t,0.5))";
-  const pad =
-    "0.13*sin(2*PI*110*t)+0.10*sin(2*PI*130.81*t)+0.09*sin(2*PI*164.81*t)";
-  const beatExpr = `${kick}+${sub}+${pad}`;
-  const snareMask = "between(mod(t,1.0),0.5,0.62)*exp(-22*(mod(t,1.0)-0.5))";
-  const hatMask = "0.22*exp(-38*mod(t,0.25))";
+  // Warm Am -> F -> C -> G mellow progression (4s cycle) with soft Rhodes/guitar harmonics
+  const prog =
+    "lt(mod(t,8),2)*(0.18*sin(2*PI*220*t)+0.13*sin(2*PI*261.63*t)+0.11*sin(2*PI*329.63*t))+" +
+    "between(mod(t,8),2,4)*(0.18*sin(2*PI*174.61*t)+0.13*sin(2*PI*220*t)+0.11*sin(2*PI*261.63*t))+" +
+    "between(mod(t,8),4,6)*(0.18*sin(2*PI*130.81*t)+0.13*sin(2*PI*164.81*t)+0.11*sin(2*PI*196*t))+" +
+    "gte(mod(t,8),6)*(0.18*sin(2*PI*196*t)+0.13*sin(2*PI*246.94*t)+0.11*sin(2*PI*293.66*t))";
+  const strum = "(0.55+0.45*exp(-2.8*mod(t,1.0)))";
+  const warmSub = "0.22*sin(2*PI*110*t)*exp(-1.8*mod(t,1.0))";
 
   await execFileAsync("ffmpeg", [
     "-y",
     "-f",
     "lavfi",
     "-i",
-    `aevalsrc='${beatExpr}':s=44100:d=${dur}`,
-    "-f",
-    "lavfi",
-    "-i",
-    `anoisesrc=color=white:amplitude=0.55:d=${dur}`,
-    "-filter_complex",
-    `[0:a]lowpass=f=1200[music];[1:a]highpass=f=2200,lowpass=f=9000,volume='${snareMask}+${hatMask}':eval=frame[drums];[music][drums]amix=inputs=2:duration=first:normalize=0,afade=t=in:st=0:d=0.4,afade=t=out:st=${Math.max(
+    `aevalsrc='(${prog})*${strum}+${warmSub}':s=44100:d=${dur}`,
+    "-af",
+    `lowpass=f=1400,afade=t=in:st=0:d=0.6,afade=t=out:st=${Math.max(
       0.5,
-      dur - 0.8
-    )}:d=0.8[out]`,
-    "-map",
-    "[out]",
+      dur - 0.9
+    )}:d=0.9`,
     "-c:a",
     "libmp3lame",
     "-qscale:a",
@@ -141,10 +136,48 @@ export async function generateWhooshSfx(outPath: string): Promise<string> {
   return outPath;
 }
 
+export async function generatePaperTearSfx(outPath: string): Promise<string> {
+  ensureDataDirs();
+  await execFileAsync("ffmpeg", [
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "anoisesrc=color=white:amplitude=0.45:d=0.38",
+    "-filter_complex",
+    "[0:a]bandpass=f=2400:w=1600,afade=t=in:st=0:d=0.05,afade=t=out:st=0.14:d=0.24,volume=0.85",
+    "-c:a",
+    "libmp3lame",
+    "-qscale:a",
+    "3",
+    outPath,
+  ]);
+  return outPath;
+}
+
+export async function generatePopSfx(outPath: string): Promise<string> {
+  ensureDataDirs();
+  await execFileAsync("ffmpeg", [
+    "-y",
+    "-f",
+    "lavfi",
+    "-i",
+    "aevalsrc='0.7*sin(2*PI*(340+460*exp(-42*t))*t)*exp(-26*t)':s=44100:d=0.14",
+    "-c:a",
+    "libmp3lame",
+    "-qscale:a",
+    "3",
+    outPath,
+  ]);
+  return outPath;
+}
+
 export async function buildCombinedMusicAndSfxBed(input: {
   projectId: string;
   totalDurationSec: number;
   cutTimestampsSec: number[];
+  tornTimestampsSec?: number[];
+  popTimestampsSec?: number[];
   customMusicPath?: string | null;
   moodQuery?: string;
   musicVolume: number;
@@ -165,10 +198,20 @@ export async function buildCombinedMusicAndSfxBed(input: {
       musicInput = genBeat;
     }
 
-    const validCuts = input.cutTimestampsSec.filter(
-      (t) => t > 0.3 && t < input.totalDurationSec - 0.3
+    const tornTimes = (input.tornTimestampsSec || []).filter(
+      (t) => t > 0.2 && t < input.totalDurationSec - 0.2
     );
-    if (validCuts.length === 0) {
+    const popTimes = (input.popTimestampsSec || []).filter(
+      (t) => t > 0.2 && t < input.totalDurationSec - 0.2
+    );
+    const validCuts = input.cutTimestampsSec.filter(
+      (t) =>
+        t > 0.3 &&
+        t < input.totalDurationSec - 0.3 &&
+        !tornTimes.some((tt) => Math.abs(tt - t) < 0.25)
+    );
+
+    if (validCuts.length === 0 && tornTimes.length === 0 && popTimes.length === 0) {
       await execFileAsync("ffmpeg", [
         "-y",
         "-stream_loop",
@@ -186,21 +229,52 @@ export async function buildCombinedMusicAndSfxBed(input: {
       return outBed;
     }
 
-    const whooshPath = path.join(MEDIA_DIRS.temp, `whoosh-${input.projectId}-${Date.now()}.mp3`);
-    tempFiles.push(whooshPath);
-    await generateWhooshSfx(whooshPath);
-
     const args: string[] = ["-y", "-stream_loop", "-1", "-i", musicInput];
     const filters: string[] = [`[0:a]aresample=44100,volume=${input.musicVolume}[bg]`];
     const mixLabels = ["[bg]"];
+    let inputIdx = 1;
 
-    validCuts.slice(0, 10).forEach((cutSec, idx) => {
-      args.push("-i", whooshPath);
-      const delayMs = Math.round(cutSec * 1000);
-      const lbl = `[w${idx}]`;
-      filters.push(`[${idx + 1}:a]aresample=44100,adelay=${delayMs}|${delayMs},volume=0.38${lbl}`);
-      mixLabels.push(lbl);
-    });
+    if (validCuts.length > 0) {
+      const whooshPath = path.join(MEDIA_DIRS.temp, `whoosh-${input.projectId}-${Date.now()}.mp3`);
+      tempFiles.push(whooshPath);
+      await generateWhooshSfx(whooshPath);
+      validCuts.slice(0, 6).forEach((cutSec) => {
+        args.push("-i", whooshPath);
+        const delayMs = Math.round(cutSec * 1000);
+        const lbl = `[s${inputIdx}]`;
+        filters.push(`[${inputIdx}:a]aresample=44100,adelay=${delayMs}|${delayMs},volume=0.34${lbl}`);
+        mixLabels.push(lbl);
+        inputIdx++;
+      });
+    }
+
+    if (tornTimes.length > 0) {
+      const tearPath = path.join(MEDIA_DIRS.temp, `tear-${input.projectId}-${Date.now()}.mp3`);
+      tempFiles.push(tearPath);
+      await generatePaperTearSfx(tearPath);
+      tornTimes.slice(0, 4).forEach((tearSec) => {
+        args.push("-i", tearPath);
+        const delayMs = Math.round(tearSec * 1000);
+        const lbl = `[s${inputIdx}]`;
+        filters.push(`[${inputIdx}:a]aresample=44100,adelay=${delayMs}|${delayMs},volume=0.55${lbl}`);
+        mixLabels.push(lbl);
+        inputIdx++;
+      });
+    }
+
+    if (popTimes.length > 0) {
+      const popPath = path.join(MEDIA_DIRS.temp, `pop-${input.projectId}-${Date.now()}.mp3`);
+      tempFiles.push(popPath);
+      await generatePopSfx(popPath);
+      popTimes.slice(0, 6).forEach((popSec) => {
+        args.push("-i", popPath);
+        const delayMs = Math.round(popSec * 1000);
+        const lbl = `[s${inputIdx}]`;
+        filters.push(`[${inputIdx}:a]aresample=44100,adelay=${delayMs}|${delayMs},volume=0.36${lbl}`);
+        mixLabels.push(lbl);
+        inputIdx++;
+      });
+    }
 
     filters.push(
       `${mixLabels.join("")}amix=inputs=${mixLabels.length}:duration=first:normalize=0[out]`

@@ -40,7 +40,7 @@ export default function SettingsPage() {
     public_media_base_url: "",
     preferred_ai_provider: "auto",
     preferred_tts_provider: "auto",
-    default_visual_style: "cartoon_3d",
+    default_visual_style: "paper_cartoon_2d",
     app_base_url: "https://instapulse-studio-production.up.railway.app",
   });
 
@@ -562,8 +562,9 @@ export default function SettingsPage() {
                 }
                 className="studio-input w-full px-3 py-2 text-xs"
               >
-                <option value="auto">Auto (Gemini Studio Voice → Neural)</option>
-                <option value="gemini">Gemini Native Human Voice</option>
+                <option value="auto">Auto (Gemini Hindi Storyteller → Madhur)</option>
+                <option value="gemini">Gemini Human Hindi Voice (Charon)</option>
+                <option value="edge_tts">Edge Neural Hindi (Madhur)</option>
                 <option value="elevenlabs">ElevenLabs</option>
                 <option value="openai">OpenAI TTS</option>
                 <option value="local_sapi">Local TTS (Offline)</option>
@@ -580,6 +581,7 @@ export default function SettingsPage() {
                 }
                 className="studio-input w-full px-3 py-2 text-xs"
               >
+                <option value="paper_cartoon_2d">2D Paper-Cutout Story (Viral Animation)</option>
                 <option value="cartoon_3d">3D Pixar / Animated Cartoon</option>
                 <option value="cartoon_2d">2D Cartoon / Comic Art</option>
                 <option value="anime">Anime / Cel-Shaded</option>

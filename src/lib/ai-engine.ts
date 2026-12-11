@@ -445,7 +445,110 @@ export async function generateFullReelPackage(input: {
   const ctx = input.accountId ? buildAccountContext(input.accountId) : null;
   const targetSec = input.durationSec || 30;
   const effectiveVisualStyle: VisualStyle =
-    input.visualStyle || (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d";
+    input.visualStyle ||
+    (getSetting("default_visual_style", "paper_cartoon_2d") as VisualStyle) ||
+    "paper_cartoon_2d";
+
+  if (effectiveVisualStyle === "paper_cartoon_2d") {
+    const paperTargetSec = Math.min(20, Math.max(13, targetSec > 20 ? 16 : targetSec));
+    const systemPrompt = `You are an elite Indian 2D Paper-Cutout Animation Reels writer & director (like @animation_adda77 viral Hinglish storytelling reels).
+Write a razor-sharp, relatable, funny or emotionally-punchy **Hinglish** story (14–18 seconds total) with an unforgettable **Setup -> Contrast/Escalation -> Unexpected Twist Punchline**!
+
+STORYTELLING & STYLE RULES:
+1. Structure like classic viral Indian 2D animated story reels:
+   - Scene 1 & 2 (Setup 1): Introduce Character 1 doing something super well... followed immediately by the ironic/funny limitation ("...lekin wo [X] nahi kar sakta").
+   - Scene 3 & 4 (Setup 2): Introduce Character 2 doing that exact other thing super well... followed by their ironic limitation.
+   - Scene 5 (Twist Build): Combine them or escalate tension ("Lekin ye dono milkar bhi...").
+   - Scene 6 (Punchline Climax): Drop the savage/relatable/emotional plot-twist punchline! (NO preachy corporate lectures, NO "RULE 1" break cards, NO forced "Follow aur comment karo" inside the spoken punchline — put the Save/Share/Tag CTA in the Instagram caption instead!).
+2. Keep total spoken script ultra-tight (~32–48 words across 5–6 fast scenes of 2.0s–3.5s each).
+3. Every scene MUST include a detailed \`cartoonBeat\` object so the 2D paper-cutout animation engine renders the exact animated characters, props, emotions, environments, and comic FX:
+   - \`environment\`: one of "construction_day" | "sunset_street" | "night_dramatic" | "office_desk" | "living_room" | "chai_tapri" | "gym_floor" | "classroom_exam" | "cafe_date" | "split_comparison"
+   - \`wallAction\`: one of "none" | "brick_to_plaster" | "plaster_to_yellow" | "paint_crack_fail" | "half_split" (use for construction/wall scenes; else "none")
+   - \`characters\`: array of 1–2 characters:
+     {
+       "id": "char-1",
+       "skinTone": "#A66B49",
+       "shirtColor": "#5D7B4A" (hex),
+       "pantsColor": "#D8CFC0" (hex),
+       "shirtPattern": "plain" | "paint_splatters" | "tie" | "apron" | "hoodie",
+       "headwear": "short_black" | "spiky_black" | "bald_white_side" | "headlamp_cap" | "yellow_cap" | "red_cap" | "glasses" | "beard" | "ponytail" | "hoodie_up",
+       "prop": "none" | "trowel" | "paint_roller" | "paintbrush" | "phone" | "laptop" | "chai_cup" | "money_note" | "dumbbell" | "book" | "clipboard" | "bag",
+       "emotion": "happy" | "smug" | "confused" | "shocked" | "angry" | "sad" | "deadpan",
+       "action": "walk_in" | "walk_across" | "plaster_wall" | "paint_wall" | "talk" | "head_scratch" | "raise_prop" | "shake_angry" | "slump_sad" | "jump_shock" | "peek_shadow",
+       "startX": 260 (0..1080),
+       "endX": 760 (0..1080),
+       "scale": 1.0,
+       "shadowOnly": false (set true for eerie background shadow figure in night twist!)
+     }
+   - \`fx\`: array from ["paint_splashes", "question_bubble", "exclamation_bubble", "sparkles", "money_fly", "heart_break", "handprint_choona", "sweat_drops", "anger_veins", "lightbulb", "tears"]
+   - \`transitionStyle\`: "cut" (or "torn_paper_left" right when switching to the dramatic twist/night climax!)
+   - \`cameraShake\`: true on the final punchline impact if dramatic, else false.
+4. NEVER use generic hustle clichés ("9 to 5", "dropshipping", "rat race") or unverified "viral" hype tags.
+
+Return valid JSON matching:
+{
+  "title": "string",
+  "hook": "string (4-10 word Hinglish opening hook matching Scene 1)",
+  "script": "string (exact concatenation of all scene narrations in Roman Hinglish)",
+  "spokenScriptDevanagari": "string (same script rewritten with Hindi words in natural Devanagari e.g. मिस्त्री, दीवार, लेकिन and English words in English, with '...' pauses before twists)",
+  "scenes": [
+    {
+      "id": "scene-1",
+      "durationSec": 2.6,
+      "sceneStyle": "cinematic",
+      "narration": "exact Hinglish spoken line",
+      "onScreenText": "2-4 word punchy headline",
+      "visualPrompt": "2D paper-cutout cartoon description",
+      "stockKeywords": "2d cartoon story",
+      "cartoonBeat": { ... },
+      "transition": "none"
+    }
+  ],
+  "caption": "Relatable Hinglish caption with Save/Share/Tag-a-friend CTA (no trailing stray dot)",
+  "hashtags": ["9 to 12 targeted Hinglish/story/animation hashtags without # prefix"],
+  "seoKeywords": ["6 to 10 searchable Instagram SEO keywords"],
+  "audioRecommendation": {
+    "mood": "emotional acoustic guitar chill lofi",
+    "genre": "Acoustic Lofi Storytelling",
+    "bpmRange": "85-100 BPM",
+    "styleNotes": "Warm emotional guitar/lofi beat under crisp deadpan Hinglish male voiceover",
+    "voiceoverStyle": "Hinglish deadpan comic storyteller"
+  },
+  "coverHeadline": "2-4 word Hinglish story hook",
+  "coverSubheadline": "short 3-5 word teaser"
+}`;
+
+    const userPrompt = JSON.stringify({
+      topic: input.topic,
+      angle: input.angle || "Viral 2D paper-cutout Hinglish comedy/twist story",
+      targetDurationSec: paperTargetSec,
+      tone: input.tone || "Dry comic, relatable, sharp plot-twist",
+      visualStyle: effectiveVisualStyle,
+      accountContext: ctx,
+    });
+
+    const { data, provider } = await callJsonLlm<{
+      title: string;
+      hook: string;
+      script: string;
+      spokenScriptDevanagari?: string;
+      scenes: SceneItem[];
+      caption: string;
+      hashtags: string[];
+      seoKeywords: string[];
+      audioRecommendation: {
+        mood: string;
+        genre: string;
+        bpmRange: string;
+        styleNotes: string;
+        voiceoverStyle: string;
+      };
+      coverHeadline: string;
+      coverSubheadline: string;
+    }>(systemPrompt, userPrompt);
+
+    return { ...data, provider };
+  }
 
   const visualDirectionRule =
     effectiveVisualStyle === "cartoon_3d"
@@ -599,9 +702,14 @@ export async function regenerateWeakReelSections(input: {
   seoKeywords: string[];
 }> {
   const effectiveVisualStyle: VisualStyle =
-    input.visualStyle || (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d";
+    input.visualStyle ||
+    (getSetting("default_visual_style", "paper_cartoon_2d") as VisualStyle) ||
+    "paper_cartoon_2d";
+  const isPaperStory = effectiveVisualStyle === "paper_cartoon_2d";
   const visualStyleNote =
-    effectiveVisualStyle === "cartoon_3d"
+    isPaperStory
+      ? "Keep every scene as a 2D paper-cutout animated story with cartoonBeat choreography, torn_paper_left transition before the twist, and NO cream_break cards."
+      : effectiveVisualStyle === "cartoon_3d"
       ? "Keep every scene's visualPrompt in expressive 3D Pixar-style animated cartoon Indian style."
       : effectiveVisualStyle === "cartoon_2d"
       ? "Keep every scene's visualPrompt in vibrant 2D illustrated comic cartoon style."
@@ -612,8 +720,12 @@ export async function regenerateWeakReelSections(input: {
   const systemPrompt = `You are a Senior Instagram Reels Quality Editor.
 Fix ONLY the quality issues reported below while preserving the core topic and natural Hinglish storytelling voice.
 Rules:
-- Opening hook & Scene 1 must be <= 2.5 seconds (durationSec: 2.5, 4-10 punchy Hinglish words).
-- 6 distinct scenes with unique stockKeywords per scene, 2.5-4.0s pacing, at least 1 "cream_break" card, and a strong spoken CTA in the final scene narration.
+- Opening hook & Scene 1 must be <= 3.0 seconds (durationSec: 2.5, 4-10 punchy Hinglish words).
+- ${
+    isPaperStory
+      ? "5-6 fast scenes (2.0-3.5s each) preserving cartoonBeat choreography and Setup -> Twist punchline (NO cream_break card, put CTA in caption)."
+      : '6 distinct scenes with unique stockKeywords per scene, 2.5-4.0s pacing, at least 1 "cream_break" card, and a strong spoken CTA in the final scene narration.'
+  }
 - ${visualStyleNote}
 - SEO caption with hook + value + CTA (no trailing dot), 6-10 seoKeywords, 9-12 relevant hashtags, NO unverified "viral" hype claims.
 Return valid JSON:

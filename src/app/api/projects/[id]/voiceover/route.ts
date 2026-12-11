@@ -18,7 +18,7 @@ export async function POST(
 
     const body = (await req.json().catch(() => ({}))) as {
       text?: string;
-      engine?: "auto" | "gemini" | "elevenlabs" | "openai" | "local_sapi";
+      engine?: "auto" | "edge_tts" | "gemini" | "elevenlabs" | "openai" | "local_sapi";
       voice?: string;
     };
 

@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { getDb, logAudit } from "./db";
 import { resolveSafeMediaPath } from "./storage";
 import { probeAudioDuration } from "./tts";
-import type { QualityDimension, QualityReport, SceneItem } from "./types";
+import type { QualityDimension, QualityReport, SceneItem, VisualStyle } from "./types";
 
 const execFileAsync = promisify(execFile);
 
@@ -37,7 +37,9 @@ export function scoreContentPackage(input: {
   caption: string;
   hashtags: string[];
   seoKeywords: string[];
+  visualStyle?: VisualStyle;
 }): Pick<QualityReport["dimensions"], "hook" | "storytelling" | "seo"> {
+  const isPaperStory = input.visualStyle === "paper_cartoon_2d";
   // 1. Hook score (<= 2.5s opening, <= 12 words, strong scroll-stop pattern, no fake hype)
   const hookIssues: string[] = [];
   let hookScore = 100;
@@ -48,11 +50,14 @@ export function scoreContentPackage(input: {
     hookScore -= 25;
     hookIssues.push(`Hook should be 3–14 words for <2s delivery (got ${hookWords.length}).`);
   }
-  if (firstSceneDur > 3.0) {
+  if (firstSceneDur > 3.5) {
     hookScore -= 20;
-    hookIssues.push(`Opening scene duration (${firstSceneDur}s) exceeds 2.5–3.0s hook window.`);
+    hookIssues.push(`Opening scene duration (${firstSceneDur}s) exceeds 2.5–3.5s hook window.`);
   }
-  if (!/[?!0-9]|mat|kyu|kya|stop|secret|mistake|galti|nahi|zero/i.test(input.hook)) {
+  if (
+    !isPaperStory &&
+    !/[?!0-9]|mat|kyu|kya|stop|secret|mistake|galti|nahi|zero/i.test(input.hook)
+  ) {
     hookScore -= 15;
     hookIssues.push("Hook lacks curiosity gap, contrast, number, or direct question.");
   }
@@ -61,15 +66,18 @@ export function scoreContentPackage(input: {
     hookIssues.push("Avoid labeling unverified content as 'viral' without evidence.");
   }
 
-  // 2. Storytelling score (5+ scenes, tension + pattern interrupt + strong spoken CTA ending)
+  // 2. Storytelling score (5+ scenes, tension + pattern interrupt + strong ending)
   const storyIssues: string[] = [];
   let storyScore = 100;
-  if (input.scenes.length < 5) {
+  const minScenes = isPaperStory ? 4 : 5;
+  if (input.scenes.length < minScenes) {
     storyScore -= 25;
-    storyIssues.push(`Need at least 5 dynamic scenes for strong retention (got ${input.scenes.length}).`);
+    storyIssues.push(
+      `Need at least ${minScenes} dynamic scenes for strong retention (got ${input.scenes.length}).`
+    );
   }
   const hasCreamBreak = input.scenes.some((s) => s.sceneStyle === "cream_break");
-  if (!hasCreamBreak) {
+  if (!isPaperStory && !hasCreamBreak) {
     storyScore -= 15;
     storyIssues.push("Missing pattern-interrupt editorial break card (cream_break scene).");
   }
@@ -80,7 +88,10 @@ export function scoreContentPackage(input: {
     );
   }
   const lastNarration = input.scenes[input.scenes.length - 1]?.narration || input.script || "";
-  if (!/follow|save|share|comment|subscribe|batao|karo|check|link/i.test(lastNarration)) {
+  if (
+    !isPaperStory &&
+    !/follow|save|share|comment|subscribe|batao|karo|check|link/i.test(lastNarration)
+  ) {
     storyScore -= 20;
     storyIssues.push("Final spoken scene lacks an explicit audience CTA (Follow/Save/Comment).");
   }
@@ -152,6 +163,16 @@ export async function evaluateProjectQuality(
     ? JSON.parse(String(project.seo_keywords_json))
     : [];
 
+  let projectVisualStyle: VisualStyle | undefined;
+  try {
+    if (project.editor_config_json) {
+      projectVisualStyle = (JSON.parse(String(project.editor_config_json)) as { visualStyle?: VisualStyle })
+        .visualStyle;
+    }
+  } catch {
+    projectVisualStyle = undefined;
+  }
+
   const contentScores = scoreContentPackage({
     title: String(project.title || ""),
     hook: String(project.hook || ""),
@@ -160,6 +181,7 @@ export async function evaluateProjectQuality(
     caption: String(project.caption || ""),
     hashtags,
     seoKeywords,
+    visualStyle: projectVisualStyle,
   });
 
   // 4. Visuals score

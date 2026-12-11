@@ -54,29 +54,207 @@ export function expandAcronymsForSpeech(text: string): string {
     .replace(/\bfd\b/gi, "F D");
 }
 
+function countHinglishSyllableWeight(tok: string): number {
+  const clean = tok.toLowerCase().replace(/[^a-z0-9\u0900-\u097F]/g, "");
+  if (!clean) return 1.5;
+  const vowelClusters = clean.match(/[aeiouy]+|[\u0905-\u0914\u093E-\u094C]+/g)?.length || 1;
+  return Math.max(1.8, vowelClusters * 1.6 + clean.length * 0.25);
+}
+
 function buildWeightedWordTimings(
   romanScript: string,
   totalDurationSec: number,
-  offsetSec = 0
+  offsetSec = 0,
+  sceneIndex?: number
 ): WordTiming[] {
   const tokens = romanScript.trim().split(/\s+/).filter(Boolean);
   if (tokens.length === 0 || totalDurationSec <= 0) return [];
 
   const weights = tokens.map((tok) => {
-    const base = Math.max(2, tok.replace(/[^a-zA-Z0-9]/g, "").length);
-    const pause = /[.!?]$/.test(tok) ? 3.5 : /[,;:]$/.test(tok) ? 1.8 : 0;
+    const base = countHinglishSyllableWeight(tok);
+    const pause = /[.!?]$/.test(tok) ? 1.8 : /[,;:]$/.test(tok) ? 0.9 : 0;
     return base + pause;
   });
   const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
-  const usableDur = Math.max(0.4, totalDurationSec - 0.06);
+  const usableDur = Math.max(0.25, totalDurationSec - 0.04);
 
-  let cursor = offsetSec + 0.03;
+  let cursor = offsetSec + 0.02;
   return tokens.map((word, idx) => {
     const dur = (weights[idx] / totalWeight) * usableDur;
     const startSec = Number(cursor.toFixed(3));
     cursor += dur;
     const endSec = Number(cursor.toFixed(3));
-    return { startSec, endSec, word };
+    return sceneIndex !== undefined ? { startSec, endSec, word, sceneIndex } : { startSec, endSec, word };
+  });
+}
+
+const COMMON_HINGLISH_TO_DEVANAGARI: Record<string, string> = {
+  mistri: "मिस्त्री",
+  deewar: "दीवार",
+  par: "पर",
+  plaster: "प्लास्टर",
+  bahut: "बहुत",
+  achha: "अच्छा",
+  accha: "अच्छा",
+  lagata: "लगाता",
+  lagate: "लगाते",
+  lagaya: "लगाया",
+  laga: "लगा",
+  lagti: "लगती",
+  hai: "है",
+  hain: "हैं",
+  tha: "था",
+  thi: "थी",
+  the: "थे",
+  lekin: "लेकिन",
+  magar: "मगर",
+  wo: "वो",
+  woh: "वो",
+  ye: "ये",
+  yeh: "ये",
+  rang: "रंग",
+  nahi: "नहीं",
+  nahin: "नहीं",
+  na: "ना",
+  sakta: "सकता",
+  sakte: "सकते",
+  sakti: "सकती",
+  dono: "दोनों",
+  milkar: "मिलकर",
+  bhi: "भी",
+  choona: "चूना",
+  chuna: "चूना",
+  jo: "जो",
+  usne: "उसने",
+  tumhe: "तुम्हें",
+  tumko: "तुमको",
+  bhai: "भाई",
+  yaar: "यार",
+  dost: "दोस्त",
+  aur: "और",
+  ya: "या",
+  kya: "क्या",
+  kyu: "क्यूँ",
+  kyun: "क्यूँ",
+  kaise: "कैसे",
+  kab: "कब",
+  kahan: "कहाँ",
+  kaun: "कौन",
+  mein: "में",
+  main: "मैं",
+  tum: "तुम",
+  aap: "आप",
+  hum: "हम",
+  sab: "सब",
+  kuch: "कुछ",
+  ek: "एक",
+  do: "दो",
+  teen: "तीन",
+  har: "हर",
+  din: "दिन",
+  raat: "रात",
+  subah: "सुबह",
+  shaam: "शाम",
+  ghar: "घर",
+  paisa: "पैसा",
+  paise: "पैसे",
+  rupaye: "रुपये",
+  kharch: "खर्च",
+  gaadi: "गाड़ी",
+  gadi: "गाड़ी",
+  chai: "चाय",
+  pani: "पानी",
+  kaam: "काम",
+  baat: "बात",
+  soch: "सोच",
+  dil: "दिल",
+  dimag: "दिमाग",
+  zindagi: "ज़िंदगी",
+  sach: "सच",
+  jhooth: "झूठ",
+  pyar: "प्यार",
+  dhokha: "धोखा",
+  waqt: "वक्त",
+  samay: "समय",
+  ab: "अब",
+  abhi: "अभी",
+  phir: "फिर",
+  fir: "फिर",
+  pehle: "पहले",
+  baad: "बाद",
+  sirf: "सिर्फ",
+  bas: "बस",
+  toh: "तो",
+  se: "से",
+  ko: "को",
+  ka: "का",
+  ki: "की",
+  ke: "के",
+  kar: "कर",
+  karo: "करो",
+  karta: "करता",
+  karte: "करते",
+  karti: "करती",
+  hota: "होता",
+  hoti: "होती",
+  hote: "होते",
+  hua: "हुआ",
+  hui: "हुई",
+  gaya: "गया",
+  gayi: "गई",
+  gaye: "गए",
+  aata: "आता",
+  aati: "आती",
+  jaata: "जाता",
+  jaati: "जाती",
+  dekh: "देख",
+  dekho: "देखो",
+  dekha: "देखा",
+  samajh: "समझ",
+  samjhe: "समझे",
+  mat: "मत",
+  apna: "अपना",
+  apne: "अपने",
+  apni: "अपनी",
+  mera: "मेरा",
+  mere: "मेरे",
+  meri: "मेरी",
+  tera: "तेरा",
+  tere: "तेरे",
+  teri: "तेरी",
+  uska: "उसका",
+  uske: "उसके",
+  uski: "उसकी",
+  asli: "असली",
+  zyada: "ज़्यादा",
+  kam: "कम",
+  bada: "बड़ा",
+  badi: "बड़ी",
+  chota: "छोटा",
+  choti: "छोटी",
+  niche: "नीचे",
+  upar: "ऊपर",
+  aage: "आगे",
+  peeche: "पीछे",
+  saath: "साथ",
+  bina: "बिना",
+  khud: "खुद",
+  log: "लोग",
+  logon: "लोगों",
+  aadmi: "आदमी",
+  ladka: "लड़का",
+  ladki: "लड़की",
+  papa: "पापा",
+  mummy: "मम्मी",
+  mahine: "महीने",
+  saal: "साल",
+  baje: "बजे",
+};
+
+function hinglishFallbackToDevanagari(text: string): string {
+  return text.replace(/\b([A-Za-z]+)([.,!?;:]*)/g, (full, word: string, punct: string) => {
+    const mapped = COMMON_HINGLISH_TO_DEVANAGARI[word.toLowerCase()];
+    return mapped ? `${mapped}${punct}` : full;
   });
 }
 
@@ -86,7 +264,7 @@ async function toDevanagariHinglishForSpeech(
 ): Promise<string> {
   const expanded = expandAcronymsForSpeech(romanScript);
   if (/[\u0900-\u097F]/.test(expanded)) return expanded;
-  if (!geminiKey) return expanded;
+  if (!geminiKey) return hinglishFallbackToDevanagari(expanded);
 
   try {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
@@ -100,22 +278,123 @@ async function toDevanagariHinglishForSpeech(
           {
             parts: [
               {
-                text: `Rewrite this Hinglish voiceover line so ONLY the Hindi words are in natural Devanagari (e.g. गाड़ी, भाई, पैसा, लेकिन) and English words/abbreviations stay in English with spaces in acronyms (e.g. K M P L, E M I, bank balance, car). Preserve exact meaning and add natural punctuation pauses. Return ONLY the rewritten text:\n\n${expanded}`,
+                text: `Rewrite this Hinglish voiceover line so ONLY the Hindi words are in natural Devanagari (e.g. गाड़ी, भाई, पैसा, लेकिन, मिस्त्री, दीवार) and English words/abbreviations stay in English with spaces in acronyms (e.g. K M P L, E M I, bank balance, plaster, painter). Preserve exact meaning and add natural punctuation pauses. Return ONLY the rewritten text:\n\n${expanded}`,
               },
             ],
           },
         ],
         generationConfig: { temperature: 0.15 },
       }),
+      signal: AbortSignal.timeout(8_000),
     });
-    if (!res.ok) return expanded;
+    if (!res.ok) return hinglishFallbackToDevanagari(expanded);
     const json = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
     const out = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    return out && out.length > 2 ? expandAcronymsForSpeech(out) : expanded;
+    return out && out.length > 2
+      ? expandAcronymsForSpeech(out)
+      : hinglishFallbackToDevanagari(expanded);
   } catch {
-    return expanded;
+    return hinglishFallbackToDevanagari(expanded);
+  }
+}
+
+async function batchToDevanagariHinglishForSpeech(
+  geminiKey: string | null,
+  lines: string[]
+): Promise<string[]> {
+  if (lines.length === 0) return [];
+  const expanded = lines.map((l) => expandAcronymsForSpeech(l));
+  if (expanded.every((l) => /[\u0900-\u097F]/.test(l))) return expanded;
+  if (!geminiKey) return expanded.map((l) => hinglishFallbackToDevanagari(l));
+
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(
+      geminiKey
+    )}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              {
+                text: `Convert each Hinglish voiceover line in the JSON array so ONLY Hindi words are in natural Devanagari (e.g. मिस्त्री, दीवार, बहुत, अच्छा, लेकिन, वो, रंग, नहीं, लगा, सकता, चूना, भाई, पैसा) and pure English words stay in English. Keep the exact same array length and order. Return ONLY a valid JSON string array:\n${JSON.stringify(
+                  expanded
+                )}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0.1, responseMimeType: "application/json" },
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const raw = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed) && parsed.length === lines.length) {
+        return parsed.map((item, idx) =>
+          typeof item === "string" && item.trim()
+            ? expandAcronymsForSpeech(item.trim())
+            : hinglishFallbackToDevanagari(expanded[idx])
+        );
+      }
+    }
+  } catch {
+    // Fallback to deterministic Hinglish->Devanagari map
+  }
+  return expanded.map((l) => hinglishFallbackToDevanagari(l));
+}
+
+interface SilenceSpan {
+  start: number;
+  end: number;
+  mid: number;
+  duration: number;
+}
+
+async function detectSilenceRegions(audioPath: string): Promise<SilenceSpan[]> {
+  try {
+    const { stderr } = await execFileAsync("ffmpeg", [
+      "-i",
+      audioPath,
+      "-af",
+      "silencedetect=noise=-34dB:d=0.14",
+      "-f",
+      "null",
+      process.platform === "win32" ? "NUL" : "/dev/null",
+    ]);
+    const spans: SilenceSpan[] = [];
+    const lines = stderr.split(/\r?\n/);
+    let curStart: number | null = null;
+    for (const line of lines) {
+      const sMatch = /silence_start:\s*([0-9.]+)/.exec(line);
+      if (sMatch) {
+        curStart = parseFloat(sMatch[1]);
+        continue;
+      }
+      const eMatch = /silence_end:\s*([0-9.]+)/.exec(line);
+      if (eMatch && curStart !== null) {
+        const end = parseFloat(eMatch[1]);
+        const dur = Math.max(0, end - curStart);
+        spans.push({
+          start: Number(curStart.toFixed(3)),
+          end: Number(end.toFixed(3)),
+          mid: Number(((curStart + end) / 2).toFixed(3)),
+          duration: Number(dur.toFixed(3)),
+        });
+        curStart = null;
+      }
+    }
+    return spans;
+  } catch {
+    return [];
   }
 }
 
@@ -127,10 +406,10 @@ async function synthesizeSingleGeminiSegment(input: {
   preferredModelStartIdx: number;
 }): Promise<{ modelUsed: string; durationSec: number }> {
   const ttsModels = [
+    "gemini-2.5-flash-preview-tts",
     "gemini-3.8-flash-tts",
     "gemini-3.8-flash-lite-tts",
     "gemini-3.1-flash-tts-preview",
-    "gemini-2.5-flash-preview-tts",
   ];
 
   let lastError = "Gemini TTS failed";
@@ -145,7 +424,15 @@ async function synthesizeSingleGeminiSegment(input: {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: input.speechText }] }],
+            contents: [
+              {
+                parts: [
+                  {
+                    text: `Speak like a real Indian Hindi male Instagram storyteller, natural warm Mumbai/Delhi conversational accent, subtle dry comic pauses, emotional drop at the twist — completely human and unscripted, NOT robotic:\n\n${input.speechText}`,
+                  },
+                ],
+              },
+            ],
             generationConfig: {
               responseModalities: ["AUDIO"],
               speechConfig: {
@@ -230,113 +517,146 @@ async function synthesizeWithGeminiSegmented(input: {
 }): Promise<VoiceoverResult> {
   const validScenes = (input.scenes || []).filter((s) => s.narration?.trim());
 
-  // If scenes are provided, synthesize each scene individually so audio & visuals are 100% locked!
+  // Synthesize the entire story in ONE natural, continuous human storytelling take so prosody flows smoothly,
+  // then snap scene boundaries to the real detected speech pauses!
   if (validScenes.length >= 2) {
-    const tempWavs: string[] = [];
-    const wordTimings: WordTiming[] = [];
-    const sceneTimings: SceneAudioTiming[] = [];
-    let cursorSec = 0;
-    let modelUsed = "gemini-3.8-flash-tts";
-
+    const fullWav = path.join(MEDIA_DIRS.temp, `gfull-${input.projectId}-${Date.now()}.wav`);
     try {
-      // Translate all scene narrations to Devanagari+English speech text in 1 fast call
-      const speechLines: string[] = [];
-      for (const sc of validScenes) {
-        speechLines.push(await toDevanagariHinglishForSpeech(input.geminiKey, sc.narration));
-      }
+      const speechLines = await batchToDevanagariHinglishForSpeech(
+        input.geminiKey,
+        validScenes.map((s) => s.narration)
+      );
+      const joinedSpeech = speechLines
+        .map((line, idx) => {
+          const clean = line.replace(/[।.!?]+$/, "").trim();
+          if (idx === speechLines.length - 1) return `${clean}।`;
+          if (idx === speechLines.length - 2) return `${clean}...`;
+          return `${clean},`;
+        })
+        .join(" ");
 
-      const breathGapSec = 0.08;
-      const gapWav = path.join(MEDIA_DIRS.temp, `gap-${input.projectId}-${Date.now()}.wav`);
-      tempWavs.push(gapWav);
-      await execFileAsync("ffmpeg", [
-        "-y",
-        "-f",
-        "lavfi",
-        "-i",
-        `anullsrc=r=44100:cl=mono:d=${breathGapSec}`,
-        gapWav,
-      ]);
-
-      const concatInputs: string[] = [];
-      for (let i = 0; i < validScenes.length; i++) {
-        const segWav = path.join(
-          MEDIA_DIRS.temp,
-          `gseg-${input.projectId}-${i}-${Date.now()}.wav`
-        );
-        tempWavs.push(segWav);
-
-        const segRes = await synthesizeSingleGeminiSegment({
-          geminiKey: input.geminiKey,
-          speechText: speechLines[i],
-          voiceName: input.voiceName,
-          outTrimmedWav: segWav,
-          preferredModelStartIdx: i % 2,
-        });
-        modelUsed = segRes.modelUsed;
-
-        const segStart = Number(cursorSec.toFixed(3));
-        const segDur = Math.max(0.8, segRes.durationSec);
-        const segWords = buildWeightedWordTimings(validScenes[i].narration, segDur, segStart);
-        wordTimings.push(...segWords);
-
-        const hasNext = i < validScenes.length - 1;
-        const totalSlotDur = segDur + (hasNext ? breathGapSec : 0);
-        sceneTimings.push({
-          sceneIndex: i,
-          startSec: segStart,
-          endSec: Number((segStart + totalSlotDur).toFixed(3)),
-          audioDurationSec: Number(totalSlotDur.toFixed(3)),
-        });
-
-        concatInputs.push(segWav);
-        if (hasNext) concatInputs.push(gapWav);
-        cursorSec += totalSlotDur;
-
-        if (hasNext) {
-          await new Promise((r) => setTimeout(r, 250));
-        }
-      }
-
-      const ffArgs = ["-y"];
-      const filterRefs: string[] = [];
-      concatInputs.forEach((f, idx) => {
-        ffArgs.push("-i", f);
-        filterRefs.push(`[${idx}:a]`);
+      const segRes = await synthesizeSingleGeminiSegment({
+        geminiKey: input.geminiKey,
+        speechText: joinedSpeech,
+        voiceName: input.voiceName,
+        outTrimmedWav: fullWav,
+        preferredModelStartIdx: 0,
       });
 
-      ffArgs.push(
-        "-filter_complex",
-        `${filterRefs.join("")}concat=n=${concatInputs.length}:v=0:a=1,highpass=f=85,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120,loudnorm=I=-16:TP=-1.5:LRA=11[out]`,
-        "-map",
-        "[out]",
+      await execFileAsync("ffmpeg", [
+        "-y",
+        "-i",
+        fullWav,
+        "-af",
+        "highpass=f=85,acompressor=threshold=-18dB:ratio=2.4:attack=10:release=120,loudnorm=I=-16:TP=-1.5:LRA=11",
         "-ar",
         "44100",
         "-codec:a",
         "libmp3lame",
         "-qscale:a",
         "2",
-        input.outMp3
+        input.outMp3,
+      ]);
+
+      const finalDurationSec = Math.max(1.5, await probeAudioDuration(input.outMp3));
+      const allSilences = await detectSilenceRegions(input.outMp3);
+      const leadingSilence = allSilences.find((s) => s.start <= 0.12);
+      const trailingSilence = [...allSilences]
+        .reverse()
+        .find((s) => s.end >= finalDurationSec - 0.18 && s.start > finalDurationSec * 0.6);
+      const interPauses = allSilences.filter(
+        (s) => s.start > 0.4 && s.end < finalDurationSec - 0.4
       );
 
-      await execFileAsync("ffmpeg", ffArgs);
+      // Compute expected cumulative scene boundaries by syllable weight, then snap to real inter-scene pauses
+      const weights = validScenes.map((s) =>
+        s.narration
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean)
+          .reduce((acc, tok) => acc + countHinglishSyllableWeight(tok), 0)
+      );
+      const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+      const firstSpeech = leadingSilence ? leadingSilence.end : 0.02;
+      const lastSpeech = trailingSilence ? trailingSilence.start : finalDurationSec - 0.05;
+      const activeSpeechSpan = Math.max(1.0, lastSpeech - firstSpeech);
 
-      const finalDurationSec = await probeAudioDuration(input.outMp3);
+      const chosenPauses: Array<SilenceSpan | null> = [];
+      let cumWeight = 0;
+      let minAllowed = firstSpeech + 0.5;
+      const usedMids = new Set<number>();
+
+      for (let i = 0; i < validScenes.length - 1; i++) {
+        cumWeight += weights[i];
+        const estBoundary = firstSpeech + (cumWeight / totalWeight) * activeSpeechSpan;
+        const maxAllowed = lastSpeech - 0.55 * (validScenes.length - 1 - i);
+
+        // Pick closest unused detected pause within +-1.4s, slightly favoring longer inter-scene breaths
+        let bestPause: SilenceSpan | null = null;
+        let bestScore = Infinity;
+        for (const p of interPauses) {
+          if (usedMids.has(p.mid) || p.mid <= minAllowed + 0.35 || p.mid >= maxAllowed) continue;
+          const dist = Math.abs(p.mid - estBoundary);
+          if (dist > 1.4) continue;
+          const score = dist - Math.min(0.4, p.duration * 0.5);
+          if (score < bestScore) {
+            bestScore = score;
+            bestPause = p;
+          }
+        }
+        if (bestPause) {
+          usedMids.add(bestPause.mid);
+          chosenPauses.push(bestPause);
+          minAllowed = bestPause.mid;
+        } else {
+          const fallbackMid = Number(
+            Math.min(maxAllowed, Math.max(minAllowed + 0.4, estBoundary)).toFixed(3)
+          );
+          chosenPauses.push({
+            start: Math.max(minAllowed, fallbackMid - 0.05),
+            end: Math.min(maxAllowed, fallbackMid + 0.05),
+            mid: fallbackMid,
+            duration: 0.1,
+          });
+          minAllowed = fallbackMid;
+        }
+      }
+
+      const wordTimings: WordTiming[] = [];
+      const sceneTimings: SceneAudioTiming[] = [];
+      for (let i = 0; i < validScenes.length; i++) {
+        const cutStart = i === 0 ? 0 : chosenPauses[i - 1]!.mid;
+        const cutEnd = i === validScenes.length - 1 ? finalDurationSec : chosenPauses[i]!.mid;
+        const speechStart = i === 0 ? firstSpeech : chosenPauses[i - 1]!.end;
+        const speechEnd = i === validScenes.length - 1 ? lastSpeech : chosenPauses[i]!.start;
+
+        const segDur = Math.max(0.6, Number((cutEnd - cutStart).toFixed(3)));
+        const activeDur = Math.max(0.4, Number((speechEnd - speechStart).toFixed(3)));
+        sceneTimings.push({
+          sceneIndex: i,
+          startSec: Number(cutStart.toFixed(3)),
+          endSec: Number(cutEnd.toFixed(3)),
+          audioDurationSec: segDur,
+        });
+        wordTimings.push(
+          ...buildWeightedWordTimings(validScenes[i].narration, activeDur, speechStart, i)
+        );
+      }
+
       fs.writeFileSync(`${input.outMp3}.words.json`, JSON.stringify(wordTimings), "utf8");
       fs.writeFileSync(`${input.outMp3}.scenes.json`, JSON.stringify(sceneTimings), "utf8");
 
       return {
         relativePath: toRelativeDataPath(input.outMp3),
-        engine: modelUsed,
+        engine: segRes.modelUsed,
         voice: input.voiceName,
         durationSec: finalDurationSec,
       };
     } finally {
-      for (const f of tempWavs) {
-        try {
-          if (fs.existsSync(f)) fs.unlinkSync(f);
-        } catch {
-          // ignore
-        }
+      try {
+        if (fs.existsSync(fullWav)) fs.unlinkSync(fullWav);
+      } catch {
+        // ignore
       }
     }
   }
@@ -384,12 +704,234 @@ async function synthesizeWithGeminiSegmented(input: {
   }
 }
 
+async function synthesizeWithEdgeTts(input: {
+  projectId: string;
+  geminiKey: string | null;
+  romanScript: string;
+  spokenText?: string;
+  scenes?: SceneItem[];
+  voiceName: string;
+  outMp3: string;
+}): Promise<VoiceoverResult> {
+  const validScenes = (input.scenes || []).filter((s) => s.narration?.trim());
+  const tempFiles: string[] = [];
+
+  try {
+    if (validScenes.length >= 2) {
+      const speechLines = await batchToDevanagariHinglishForSpeech(
+        input.geminiKey,
+        validScenes.map((s) => s.narration)
+      );
+
+      const segRawMp3s = validScenes.map((_, idx) => {
+        const p = path.join(MEDIA_DIRS.temp, `eseg-${input.projectId}-${idx}-${Date.now()}.mp3`);
+        tempFiles.push(p);
+        return p;
+      });
+      const pyManifest = path.join(
+        MEDIA_DIRS.temp,
+        `eman-${input.projectId}-${Date.now()}.json`
+      );
+      const pyScript = path.join(
+        MEDIA_DIRS.temp,
+        `eall-${input.projectId}-${Date.now()}.py`
+      );
+      tempFiles.push(pyManifest, pyScript);
+
+      fs.writeFileSync(
+        pyManifest,
+        JSON.stringify(
+          speechLines.map((text, idx) => ({ text, out: segRawMp3s[idx] }))
+        ),
+        "utf8"
+      );
+
+      const pyCode = `
+import asyncio, json, edge_tts
+
+async def synth_one(item):
+    comm = edge_tts.Communicate(item["text"], ${JSON.stringify(input.voiceName)}, rate="+4%", pitch="-2Hz")
+    await comm.save(item["out"])
+
+async def main():
+    with open(${JSON.stringify(pyManifest)}, "r", encoding="utf-8") as f:
+        items = json.load(f)
+    for item in items:
+        await synth_one(item)
+
+asyncio.run(main())
+`;
+      fs.writeFileSync(pyScript, pyCode, "utf8");
+      await execFileAsync("python", [pyScript], { timeout: 45_000 });
+
+      const normalGapSec = 0.08;
+      const twistGapSec = 0.16;
+      const normalGapWav = path.join(
+        MEDIA_DIRS.temp,
+        `egap-${input.projectId}-${Date.now()}.wav`
+      );
+      const twistGapWav = path.join(
+        MEDIA_DIRS.temp,
+        `etgap-${input.projectId}-${Date.now()}.wav`
+      );
+      tempFiles.push(normalGapWav, twistGapWav);
+
+      await execFileAsync("ffmpeg", [
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        `anullsrc=r=44100:cl=mono:d=${normalGapSec}`,
+        normalGapWav,
+      ]);
+      await execFileAsync("ffmpeg", [
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        `anullsrc=r=44100:cl=mono:d=${twistGapSec}`,
+        twistGapWav,
+      ]);
+
+      const wordTimings: WordTiming[] = [];
+      const sceneTimings: SceneAudioTiming[] = [];
+      const concatInputs: string[] = [];
+      let cursorSec = 0;
+
+      for (let i = 0; i < validScenes.length; i++) {
+        const rawMp3 = segRawMp3s[i];
+        if (!fs.existsSync(rawMp3) || fs.statSync(rawMp3).size < 200) {
+          throw new Error(`Edge TTS produced empty audio for scene ${i + 1}`);
+        }
+        const trimmedWav = path.join(
+          MEDIA_DIRS.temp,
+          `etrim-${input.projectId}-${i}-${Date.now()}.wav`
+        );
+        tempFiles.push(trimmedWav);
+
+        await execFileAsync("ffmpeg", [
+          "-y",
+          "-i",
+          rawMp3,
+          "-af",
+          "aresample=44100,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_duration=0.06:start_threshold=-42dB,areverse",
+          "-ac",
+          "1",
+          "-ar",
+          "44100",
+          trimmedWav,
+        ]);
+
+        const segStart = Number(cursorSec.toFixed(3));
+        const segDur = Math.max(0.7, await probeAudioDuration(trimmedWav));
+        const segWords = buildWeightedWordTimings(validScenes[i].narration, segDur, segStart, i);
+        wordTimings.push(...segWords);
+
+        const hasNext = i < validScenes.length - 1;
+        const isBeforeTwist = i === validScenes.length - 2;
+        const gapSec = hasNext ? (isBeforeTwist ? twistGapSec : normalGapSec) : 0;
+        const totalSlotDur = segDur + gapSec;
+
+        sceneTimings.push({
+          sceneIndex: i,
+          startSec: segStart,
+          endSec: Number((segStart + totalSlotDur).toFixed(3)),
+          audioDurationSec: Number(totalSlotDur.toFixed(3)),
+        });
+
+        concatInputs.push(trimmedWav);
+        if (hasNext) concatInputs.push(isBeforeTwist ? twistGapWav : normalGapWav);
+        cursorSec += totalSlotDur;
+      }
+
+      const ffArgs = ["-y"];
+      const filterRefs: string[] = [];
+      concatInputs.forEach((f, idx) => {
+        ffArgs.push("-i", f);
+        filterRefs.push(`[${idx}:a]`);
+      });
+
+      ffArgs.push(
+        "-filter_complex",
+        `${filterRefs.join("")}concat=n=${concatInputs.length}:v=0:a=1,highpass=f=85,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120,loudnorm=I=-16:TP=-1.5:LRA=11[out]`,
+        "-map",
+        "[out]",
+        "-ar",
+        "44100",
+        "-codec:a",
+        "libmp3lame",
+        "-qscale:a",
+        "2",
+        input.outMp3
+      );
+      await execFileAsync("ffmpeg", ffArgs);
+
+      const finalDurationSec = await probeAudioDuration(input.outMp3);
+      fs.writeFileSync(`${input.outMp3}.words.json`, JSON.stringify(wordTimings), "utf8");
+      fs.writeFileSync(`${input.outMp3}.scenes.json`, JSON.stringify(sceneTimings), "utf8");
+
+      return {
+        relativePath: toRelativeDataPath(input.outMp3),
+        engine: "edge_tts",
+        voice: input.voiceName,
+        durationSec: finalDurationSec,
+      };
+    }
+
+    // Single-block Edge TTS
+    const spokenForEdge =
+      input.spokenText?.trim() || (await toDevanagariHinglishForSpeech(input.geminiKey, input.romanScript));
+    const wordsJsonPath = `${input.outMp3}.words.json`;
+    const tempEdgeTxt = path.join(MEDIA_DIRS.temp, `edge-${input.projectId}-${Date.now()}.txt`);
+    const tempEdgePy = path.join(MEDIA_DIRS.temp, `edge-${input.projectId}-${Date.now()}.py`);
+    tempFiles.push(tempEdgeTxt, tempEdgePy);
+
+    fs.writeFileSync(tempEdgeTxt, spokenForEdge, "utf8");
+    const pyCode = `
+import asyncio, edge_tts
+
+async def main():
+    with open(${JSON.stringify(tempEdgeTxt)}, "r", encoding="utf-8") as f:
+        text = f.read()
+    comm = edge_tts.Communicate(text, ${JSON.stringify(input.voiceName)}, rate="+4%", pitch="-2Hz")
+    await comm.save(${JSON.stringify(input.outMp3)})
+
+asyncio.run(main())
+`;
+    fs.writeFileSync(tempEdgePy, pyCode, "utf8");
+    await execFileAsync("python", [tempEdgePy], { timeout: 30_000 });
+    if (!fs.existsSync(input.outMp3) || fs.statSync(input.outMp3).size < 200) {
+      throw new Error("Edge TTS failed to produce audio.");
+    }
+    const durationSec = await probeAudioDuration(input.outMp3);
+    fs.writeFileSync(
+      wordsJsonPath,
+      JSON.stringify(buildWeightedWordTimings(input.romanScript, durationSec)),
+      "utf8"
+    );
+    return {
+      relativePath: toRelativeDataPath(input.outMp3),
+      engine: "edge_tts",
+      voice: input.voiceName,
+      durationSec,
+    };
+  } finally {
+    for (const f of tempFiles) {
+      try {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      } catch {
+        // ignore cleanup
+      }
+    }
+  }
+}
+
 export async function generateVoiceover(input: {
   projectId: string;
   text: string;
   spokenText?: string;
   scenes?: SceneItem[];
-  engine?: "auto" | "gemini" | "elevenlabs" | "openai" | "local_sapi";
+  engine?: "auto" | "edge_tts" | "gemini" | "elevenlabs" | "openai" | "local_sapi";
   voice?: string;
 }): Promise<VoiceoverResult> {
   ensureDataDirs();
@@ -409,7 +951,7 @@ export async function generateVoiceover(input: {
 
   const outMp3 = path.join(MEDIA_DIRS.voiceovers, `vo-${input.projectId}-${Date.now()}.mp3`);
 
-  // 1. Gemini Native Studio TTS (Per-Scene Exact Audio Sync!)
+  // 1. Gemini Native Studio Storyteller (Charon - natural human Indian Hindi cadence!)
   if ((preferred === "gemini" || (preferred === "auto" && geminiKey)) && geminiKey) {
     try {
       return await synthesizeWithGeminiSegmented({
@@ -418,11 +960,28 @@ export async function generateVoiceover(input: {
         romanScript: cleanText,
         spokenText: input.spokenText?.trim() || cleanText,
         scenes: input.scenes,
-        voiceName: input.voice || "Puck",
+        voiceName: input.voice || "Charon",
         outMp3,
       });
     } catch (err) {
       if (preferred === "gemini") throw err;
+    }
+  }
+
+  // 2. Native Indian Hindi Neural Fallback (Edge TTS hi-IN-MadhurNeural, per-scene synced)
+  if (preferred === "edge_tts" || preferred === "auto") {
+    try {
+      return await synthesizeWithEdgeTts({
+        projectId: input.projectId,
+        geminiKey,
+        romanScript: cleanText,
+        spokenText: input.spokenText?.trim(),
+        scenes: input.scenes,
+        voiceName: input.voice || "hi-IN-MadhurNeural",
+        outMp3,
+      });
+    } catch (err) {
+      if (preferred === "edge_tts") throw err;
     }
   }
 
@@ -506,67 +1065,6 @@ export async function generateVoiceover(input: {
       };
     } catch (err) {
       if (preferred === "openai") throw err;
-    }
-  }
-
-  // 4. Edge TTS fallback
-  const spokenForEdge =
-    input.spokenText?.trim() || (await toDevanagariHinglishForSpeech(geminiKey, cleanText));
-  const hasDevanagari = /[\u0900-\u097F]/.test(spokenForEdge);
-  const edgeVoice =
-    input.voice || (hasDevanagari ? "hi-IN-MadhurNeural" : "en-IN-NeerjaExpressiveNeural");
-  const wordsJsonPath = `${outMp3}.words.json`;
-  const tempEdgeTxt = path.join(MEDIA_DIRS.temp, `edge-${input.projectId}-${Date.now()}.txt`);
-  const tempEdgePy = path.join(MEDIA_DIRS.temp, `edge-${input.projectId}-${Date.now()}.py`);
-  try {
-    fs.writeFileSync(tempEdgeTxt, spokenForEdge, "utf8");
-    const pyCode = `
-import asyncio, json, edge_tts
-
-async def main():
-    with open(${JSON.stringify(tempEdgeTxt)}, "r", encoding="utf-8") as f:
-        text = f.read()
-    comm = edge_tts.Communicate(text, ${JSON.stringify(edgeVoice)}, rate="+6%", boundary="WordBoundary")
-    words = []
-    with open(${JSON.stringify(outMp3)}, "wb") as audio_file:
-        async for chunk in comm.stream():
-            if chunk["type"] == "audio":
-                audio_file.write(chunk["data"])
-            elif chunk["type"] == "WordBoundary":
-                start = round(chunk["offset"] / 1e7, 3)
-                dur = round(chunk["duration"] / 1e7, 3)
-                words.append({"startSec": start, "endSec": round(start + dur, 3), "word": chunk["text"]})
-    with open(${JSON.stringify(wordsJsonPath)}, "w", encoding="utf-8") as wf:
-        json.dump(words, wf)
-
-asyncio.run(main())
-`;
-    fs.writeFileSync(tempEdgePy, pyCode, "utf8");
-    await execFileAsync("python", [tempEdgePy]);
-    if (fs.existsSync(outMp3) && fs.statSync(outMp3).size > 0) {
-      const durationSec = await probeAudioDuration(outMp3);
-      if (hasDevanagari) {
-        fs.writeFileSync(
-          wordsJsonPath,
-          JSON.stringify(buildWeightedWordTimings(cleanText, durationSec)),
-          "utf8"
-        );
-      }
-      return {
-        relativePath: toRelativeDataPath(outMp3),
-        engine: "edge_tts",
-        voice: edgeVoice,
-        durationSec,
-      };
-    }
-  } catch {
-    // Fall through to Windows SAPI
-  } finally {
-    try {
-      if (fs.existsSync(tempEdgeTxt)) fs.unlinkSync(tempEdgeTxt);
-      if (fs.existsSync(tempEdgePy)) fs.unlinkSync(tempEdgePy);
-    } catch {
-      // ignore cleanup
     }
   }
 

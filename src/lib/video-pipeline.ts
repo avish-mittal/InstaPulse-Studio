@@ -10,6 +10,7 @@ import {
   generateUniqueSceneBackdrop,
 } from "./ai-visuals";
 import { getDb, getSetting, logAudit } from "./db";
+import { renderPaperCartoonVideo } from "./paper-cartoon-renderer";
 import { buildCombinedMusicAndSfxBed } from "./sound-fx";
 import { MEDIA_DIRS, ensureDataDirs, resolveSafeMediaPath, toRelativeDataPath } from "./storage";
 import { generateAssSubtitles } from "./subtitles";
@@ -22,12 +23,12 @@ export const DEFAULT_EDITOR_CONFIG: EditorConfig = {
   aspectRatio: "9:16",
   resolution: "1080x1920",
   fps: 30,
-  visualStyle: "cartoon_3d",
+  visualStyle: "paper_cartoon_2d",
   colorFilter: "vibrant",
   vignette: true,
   kenBurns: true,
-  voiceoverVolume: 1.1,
-  musicVolume: 0.30,
+  voiceoverVolume: 1.15,
+  musicVolume: 0.24,
   defaultTransition: "fade",
   transitionDurationSec: 0.24,
   subtitles: {
@@ -129,7 +130,8 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       ? JSON.parse(String(project.editor_config_json))
       : {};
     const defaultVisualStyle =
-      (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) || "cartoon_3d";
+      (getSetting("default_visual_style", "paper_cartoon_2d") as VisualStyle) ||
+      "paper_cartoon_2d";
     const editorConfig: EditorConfig = {
       ...DEFAULT_EDITOR_CONFIG,
       visualStyle: defaultVisualStyle,
@@ -141,6 +143,11 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
     };
     const effectiveVisualStyle: VisualStyle = editorConfig.visualStyle || defaultVisualStyle;
     const isCartoonStyle = effectiveVisualStyle !== "cinematic_realistic";
+    const hasUploadedMedia =
+      uploadedClips.some((c) => Boolean(c && resolveSafeMediaPath(c))) ||
+      scenes.some((s) => Boolean(s.clipPath && resolveSafeMediaPath(s.clipPath)));
+    const usePaperCartoonEngine =
+      effectiveVisualStyle === "paper_cartoon_2d" && !hasUploadedMedia;
 
     const effectiveScenes: SceneItem[] =
       scenes.length > 0
@@ -192,7 +199,7 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       }
     }
 
-    const transDurEst = effectiveScenes.length > 1 ? 0.24 : 0;
+    const transDurEst = usePaperCartoonEngine ? 0 : effectiveScenes.length > 1 ? 0.24 : 0;
     const totalXfadeOverlap = Math.max(0, effectiveScenes.length - 1) * transDurEst;
 
     // Lock every visual scene duration to the EXACT per-scene spoken audio duration when available!
@@ -235,24 +242,45 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
 
     const normalizedSegments: Array<{ path: string; duration: number; transition: string }> = [];
     const sceneWindows: Array<{ startSec: number; endSec: number; isCreamBreak: boolean }> = [];
-    const cutTimestampsSec: number[] = [];
+    let cutTimestampsSec: number[] = [];
+    let tornTimestampsSec: number[] = [];
+    let popTimestampsSec: number[] = [];
     const usedAssetIds = new Set<string>();
     const visualAssetsUsed: string[] = [];
-    let runningTime = 0;
+    const stitchedVideo = path.join(MEDIA_DIRS.temp, `stitched-${projectId}-${Date.now()}.mp4`);
+    tempFiles.push(stitchedVideo);
 
-    for (let i = 0; i < effectiveScenes.length; i++) {
-      const scene = effectiveScenes[i];
-      const segDur = computedSceneDurations[i] || 3.0;
-      const transOverlap = i > 0 ? 0.24 : 0;
-      const effectiveStart = Math.max(0, runningTime - transOverlap);
-
-      if (i > 0) cutTimestampsSec.push(effectiveStart);
-      sceneWindows.push({
-        startSec: effectiveStart,
-        endSec: effectiveStart + segDur,
-        isCreamBreak: scene.sceneStyle === "cream_break",
+    if (usePaperCartoonEngine) {
+      const paperRes = await renderPaperCartoonVideo({
+        projectId,
+        scenes: effectiveScenes,
+        sceneDurations: computedSceneDurations,
+        wordTimings,
+        subtitlesEnabled: editorConfig.subtitles.enabled,
+        wordsPerLine: editorConfig.subtitles.wordsPerLine || 3,
+        outVideoPath: stitchedVideo,
       });
-      runningTime = effectiveStart + segDur;
+      cutTimestampsSec = paperRes.cutTimestampsSec;
+      tornTimestampsSec = paperRes.tornTransitionTimestampsSec;
+      popTimestampsSec = paperRes.fxTimestampsSec;
+      effectiveScenes.forEach((_, idx) => visualAssetsUsed.push(`paper_cartoon_2d:scene-${idx + 1}`));
+      updateRenderState("rendering", 78, null);
+    } else {
+      let runningTime = 0;
+
+      for (let i = 0; i < effectiveScenes.length; i++) {
+        const scene = effectiveScenes[i];
+        const segDur = computedSceneDurations[i] || 3.0;
+        const transOverlap = i > 0 ? 0.24 : 0;
+        const effectiveStart = Math.max(0, runningTime - transOverlap);
+
+        if (i > 0) cutTimestampsSec.push(effectiveStart);
+        sceneWindows.push({
+          startSec: effectiveStart,
+          endSec: effectiveStart + segDur,
+          isCreamBreak: scene.sceneStyle === "cream_break",
+        });
+        runningTime = effectiveStart + segDur;
 
       const candidateClip = scene.clipPath || (uploadedClips[i] ? uploadedClips[i] : undefined);
       let safeClip = candidateClip ? resolveSafeMediaPath(candidateClip) : null;
@@ -435,58 +463,56 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       });
     }
 
-    updateRenderState("rendering", 58, null);
+      updateRenderState("rendering", 58, null);
 
-    // 2. Concatenate segments with beat-aligned xfade transitions
-    const stitchedVideo = path.join(MEDIA_DIRS.temp, `stitched-${projectId}-${Date.now()}.mp4`);
-    tempFiles.push(stitchedVideo);
+      // 2. Concatenate segments with beat-aligned xfade transitions
+      if (normalizedSegments.length === 1) {
+        fs.copyFileSync(normalizedSegments[0].path, stitchedVideo);
+      } else {
+        const transDur = Math.min(0.3, editorConfig.transitionDurationSec || 0.24);
+        const inputs: string[] = [];
+        for (const seg of normalizedSegments) {
+          inputs.push("-i", seg.path);
+        }
 
-    if (normalizedSegments.length === 1) {
-      fs.copyFileSync(normalizedSegments[0].path, stitchedVideo);
-    } else {
-      const transDur = Math.min(0.3, editorConfig.transitionDurationSec || 0.24);
-      const inputs: string[] = [];
-      for (const seg of normalizedSegments) {
-        inputs.push("-i", seg.path);
+        const filters: string[] = [];
+        let prevLabel = "[0:v]";
+        let offset = normalizedSegments[0].duration - transDur;
+
+        for (let i = 1; i < normalizedSegments.length; i++) {
+          const trans = normalizedSegments[i].transition || "zoomin";
+          const outLabel = i === normalizedSegments.length - 1 ? "[vout]" : `[v${i}]`;
+          filters.push(
+            `${prevLabel}[${i}:v]xfade=transition=${trans}:duration=${transDur}:offset=${Math.max(
+              0.1,
+              Number(offset.toFixed(2))
+            )}${outLabel}`
+          );
+          prevLabel = outLabel;
+          offset += normalizedSegments[i].duration - transDur;
+        }
+
+        await execFileAsync("ffmpeg", [
+          "-y",
+          ...inputs,
+          "-filter_complex",
+          filters.join(";"),
+          "-map",
+          "[vout]",
+          "-c:v",
+          "libx264",
+          "-preset",
+          "veryfast",
+          "-pix_fmt",
+          "yuv420p",
+          stitchedVideo,
+        ]);
       }
 
-      const filters: string[] = [];
-      let prevLabel = "[0:v]";
-      let offset = normalizedSegments[0].duration - transDur;
-
-      for (let i = 1; i < normalizedSegments.length; i++) {
-        const trans = normalizedSegments[i].transition || "zoomin";
-        const outLabel = i === normalizedSegments.length - 1 ? "[vout]" : `[v${i}]`;
-        filters.push(
-          `${prevLabel}[${i}:v]xfade=transition=${trans}:duration=${transDur}:offset=${Math.max(
-            0.1,
-            Number(offset.toFixed(2))
-          )}${outLabel}`
-        );
-        prevLabel = outLabel;
-        offset += normalizedSegments[i].duration - transDur;
-      }
-
-      await execFileAsync("ffmpeg", [
-        "-y",
-        ...inputs,
-        "-filter_complex",
-        filters.join(";"),
-        "-map",
-        "[vout]",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-pix_fmt",
-        "yuv420p",
-        stitchedVideo,
-      ]);
+      updateRenderState("rendering", 78, null);
     }
 
-    updateRenderState("rendering", 78, null);
-
-    // 3. Burn Word-by-Word ASS Subtitles + Retention Progress Bar + Beat/SFX Audio Mix
+    // 3. Burn Word-by-Word ASS Subtitles (unless paper_cartoon_2d already baked torn-paper subs) + Beat/SFX Audio Mix
     const finalDur = (await probeAudioDuration(stitchedVideo)) || targetTotalDuration;
     const assPath = path.join(MEDIA_DIRS.temp, `subs-${projectId}-${Date.now()}.ass`);
     tempFiles.push(assPath);
@@ -504,7 +530,9 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       }
     }
 
-    let audioMoodQuery = "energetic hip hop beat";
+    let audioMoodQuery = usePaperCartoonEngine
+      ? "emotional acoustic guitar chill lofi"
+      : "energetic hip hop beat";
     try {
       if (project.audio_recommendation_json) {
         const rec = JSON.parse(String(project.audio_recommendation_json)) as {
@@ -523,14 +551,18 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       projectId,
       totalDurationSec: finalDur,
       cutTimestampsSec,
+      tornTimestampsSec,
+      popTimestampsSec,
       customMusicPath: customMusicAbs,
       moodQuery: audioMoodQuery,
-      musicVolume: Math.max(0.24, editorConfig.musicVolume || 0.30),
+      musicVolume: usePaperCartoonEngine
+        ? Math.min(0.24, editorConfig.musicVolume || 0.22)
+        : Math.max(0.24, editorConfig.musicVolume || 0.30),
     });
     if (bedPath) tempFiles.push(bedPath);
 
     let subFilter = "";
-    if (editorConfig.subtitles.enabled) {
+    if (!usePaperCartoonEngine && editorConfig.subtitles.enabled) {
       generateAssSubtitles({
         scenes: effectiveScenes,
         sceneWindows,
@@ -543,16 +575,20 @@ export async function renderReelProject(projectId: string): Promise<RenderOutput
       subFilter = `ass='${escapeFfmpegFilterPath(assPath)}'`;
     }
 
-    const progressBarFilter = `drawbox=x=0:y=105:w=1080:h=8:color=white@0.18:t=fill,drawbox=x=0:y=105:w='iw*(t/${Math.max(
-      1,
-      finalDur
-    ).toFixed(2)})':h=8:color=#F43F5E@0.95:t=fill`;
+    const progressBarFilter = usePaperCartoonEngine
+      ? ""
+      : `drawbox=x=0:y=105:w=1080:h=8:color=white@0.18:t=fill,drawbox=x=0:y=105:w='iw*(t/${Math.max(
+          1,
+          finalDur
+        ).toFixed(2)})':h=8:color=#F43F5E@0.95:t=fill`;
 
     const videoChain = [progressBarFilter, subFilter].filter(Boolean).join(",");
 
     const finalOut = path.join(MEDIA_DIRS.renders, `reel-${projectId}-${Date.now()}.mp4`);
     const ffArgs: string[] = ["-y", "-i", stitchedVideo];
-    const filterChains: string[] = [`[0:v]${videoChain}[vfinal]`];
+    const filterChains: string[] = [
+      videoChain ? `[0:v]${videoChain}[vfinal]` : `[0:v]null[vfinal]`,
+    ];
 
     if (voAbsPath) ffArgs.push("-i", voAbsPath);
     if (bedPath) ffArgs.push("-i", bedPath);

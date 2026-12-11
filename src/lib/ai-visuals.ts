@@ -10,6 +10,8 @@ const BASE_BLOCKED_META_TEXT_RE =
 const REALISTIC_ONLY_BLOCKED_RE = /\b(cartoon|comic)\b/i;
 
 const STYLE_PROMPT_PREFIXES: Record<VisualStyle, string> = {
+  paper_cartoon_2d:
+    "2D flat paper-cutout cartoon illustration with textured kraft paper grain, clean geometric Indian characters, vertical 9:16 composition, NO text, NO letters, NO watermark.",
   cartoon_3d:
     "3D Pixar-style animated cartoon movie still, expressive modern Indian characters, vibrant colorful lighting, smooth stylized 3D rendering, vertical 9:16 composition, NO text, NO letters, NO watermark.",
   cartoon_2d:
@@ -22,8 +24,8 @@ const STYLE_PROMPT_PREFIXES: Record<VisualStyle, string> = {
 
 function resolveVisualStyle(style?: VisualStyle): VisualStyle {
   if (style && style in STYLE_PROMPT_PREFIXES) return style;
-  const saved = getSetting("default_visual_style", "cartoon_3d") as VisualStyle;
-  return saved in STYLE_PROMPT_PREFIXES ? saved : "cartoon_3d";
+  const saved = getSetting("default_visual_style", "paper_cartoon_2d") as VisualStyle;
+  return saved in STYLE_PROMPT_PREFIXES ? saved : "paper_cartoon_2d";
 }
 
 const SCENE_PALETTES = [

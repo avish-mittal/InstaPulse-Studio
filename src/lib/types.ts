@@ -73,6 +73,106 @@ export interface CompetitorItem {
   last_synced_at: string;
 }
 
+export type CartoonEnvironment =
+  | "construction_day"
+  | "sunset_street"
+  | "night_dramatic"
+  | "office_desk"
+  | "living_room"
+  | "chai_tapri"
+  | "gym_floor"
+  | "classroom_exam"
+  | "cafe_date"
+  | "split_comparison";
+
+export type CartoonEmotion =
+  | "happy"
+  | "smug"
+  | "confused"
+  | "shocked"
+  | "angry"
+  | "sad"
+  | "deadpan";
+
+export type CartoonAction =
+  | "walk_in"
+  | "walk_across"
+  | "plaster_wall"
+  | "paint_wall"
+  | "talk"
+  | "head_scratch"
+  | "raise_prop"
+  | "shake_angry"
+  | "slump_sad"
+  | "jump_shock"
+  | "peek_shadow";
+
+export type CartoonProp =
+  | "none"
+  | "trowel"
+  | "paint_roller"
+  | "paintbrush"
+  | "phone"
+  | "laptop"
+  | "chai_cup"
+  | "money_note"
+  | "dumbbell"
+  | "book"
+  | "clipboard"
+  | "bag";
+
+export type CartoonHairHeadwear =
+  | "short_black"
+  | "spiky_black"
+  | "bald_white_side"
+  | "headlamp_cap"
+  | "yellow_cap"
+  | "red_cap"
+  | "glasses"
+  | "beard"
+  | "ponytail"
+  | "hoodie_up";
+
+export type CartoonFx =
+  | "paint_splashes"
+  | "question_bubble"
+  | "exclamation_bubble"
+  | "sparkles"
+  | "money_fly"
+  | "heart_break"
+  | "handprint_choona"
+  | "sweat_drops"
+  | "anger_veins"
+  | "lightbulb"
+  | "tears";
+
+export interface CartoonCharacterSpec {
+  id: string;
+  label?: string;
+  skinTone?: string;
+  shirtColor?: string;
+  pantsColor?: string;
+  shirtPattern?: "plain" | "paint_splatters" | "tie" | "apron" | "hoodie";
+  headwear?: CartoonHairHeadwear;
+  prop?: CartoonProp;
+  emotion?: CartoonEmotion;
+  action?: CartoonAction;
+  startX?: number; // 0..1080
+  endX?: number; // 0..1080
+  scale?: number;
+  shadowOnly?: boolean;
+}
+
+export interface CartoonBeat {
+  environment: CartoonEnvironment;
+  wallAction?: "none" | "brick_to_plaster" | "plaster_to_yellow" | "paint_crack_fail" | "half_split";
+  characters: CartoonCharacterSpec[];
+  fx?: CartoonFx[];
+  transitionStyle?: "cut" | "torn_paper_left" | "torn_paper_right";
+  cameraShake?: boolean;
+  highlightWords?: string[];
+}
+
 export interface SceneItem {
   id: string;
   durationSec: number;
@@ -85,6 +185,7 @@ export interface SceneItem {
   stampTitle?: string;
   seriesTag?: string;
   hudStats?: Array<{ label: string; value: string; tone?: "white" | "blue" | "red" | "green" | "amber" }>;
+  cartoonBeat?: CartoonBeat;
   clipPath?: string;
   transition?: "fade" | "slideleft" | "slideright" | "wipeup" | "zoomin" | "none";
 }
@@ -99,7 +200,12 @@ export interface SubtitleStyle {
   enabled: boolean;
 }
 
-export type VisualStyle = "cartoon_3d" | "cartoon_2d" | "anime" | "cinematic_realistic";
+export type VisualStyle =
+  | "paper_cartoon_2d"
+  | "cartoon_3d"
+  | "cartoon_2d"
+  | "anime"
+  | "cinematic_realistic";
 
 export interface EditorConfig {
   aspectRatio: "9:16";
@@ -141,6 +247,7 @@ export interface WordTiming {
   startSec: number;
   endSec: number;
   word: string;
+  sceneIndex?: number;
 }
 
 export interface QualityDimension {

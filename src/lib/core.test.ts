@@ -185,7 +185,7 @@ test("Cover generator creates real 1080x1920 PNG and FFmpeg pipeline renders rea
     ]),
     vo.relativePath,
     vo.durationSec,
-    JSON.stringify(DEFAULT_EDITOR_CONFIG),
+    JSON.stringify({ ...DEFAULT_EDITOR_CONFIG, visualStyle: "cartoon_3d" }),
     now,
     now
   );
@@ -306,7 +306,103 @@ test("autopilot defaults to broad trending_all mode for max reach", () => {
   assert.equal(getSetting("autopilot_content_mode", "trending_all"), "trending_all");
 });
 
-test("visual style defaults to 3D Pixar cartoon across config and settings", () => {
-  assert.equal(DEFAULT_EDITOR_CONFIG.visualStyle, "cartoon_3d");
-  assert.equal(getSetting("default_visual_style", "cartoon_3d"), "cartoon_3d");
+test("visual style defaults to 2D Paper-Cutout Story across config and settings", () => {
+  assert.equal(DEFAULT_EDITOR_CONFIG.visualStyle, "paper_cartoon_2d");
+  assert.equal(getSetting("default_visual_style", "paper_cartoon_2d"), "paper_cartoon_2d");
+});
+
+test("Paper-cutout 2D animation pipeline renders a real 1080x1920 MP4 story reel", async () => {
+  const projectId = `test-paper-${Date.now()}`;
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const vo = await generateVoiceover({
+    projectId,
+    text: "Mistri plaster lagata hai. Lekin rang nahi laga sakta.",
+    engine: "local_sapi",
+  });
+
+  db.prepare(
+    `INSERT INTO reel_projects (
+      id, title, hook, script, scenes_json, voiceover_path, voiceover_duration_sec, editor_config_json, source_clips_json, created_at, updated_at
+    ) VALUES (?, 'Paper Test', 'Mistri plaster lagata hai', 'Mistri plaster lagata hai. Lekin rang nahi laga sakta.', ?, ?, ?, ?, '[]', ?, ?)`
+  ).run(
+    projectId,
+    JSON.stringify([
+      {
+        id: "s1",
+        durationSec: 2.0,
+        narration: "Mistri plaster lagata hai",
+        onScreenText: "MISTRI PLASTER",
+        visualPrompt: "2D paper cartoon mistri plastering brick wall",
+        cartoonBeat: {
+          environment: "construction_day",
+          wallAction: "brick_to_plaster",
+          characters: [
+            {
+              id: "mistri",
+              shirtColor: "#5D7B4A",
+              pantsColor: "#D8CFC0",
+              headwear: "headlamp_cap",
+              prop: "trowel",
+              emotion: "happy",
+              action: "plaster_wall",
+              startX: 280,
+              endX: 740,
+            },
+          ],
+          fx: ["sparkles"],
+          transitionStyle: "cut",
+        },
+      },
+      {
+        id: "s2",
+        durationSec: 2.0,
+        narration: "Lekin rang nahi laga sakta",
+        onScreenText: "NAHI LAGA SAKTA",
+        visualPrompt: "2D paper cartoon night twist",
+        cartoonBeat: {
+          environment: "night_dramatic",
+          wallAction: "none",
+          characters: [
+            {
+              id: "sad-guy",
+              shirtColor: "#8B2E2E",
+              pantsColor: "#2D5F91",
+              headwear: "short_black",
+              prop: "none",
+              emotion: "sad",
+              action: "slump_sad",
+              startX: 540,
+              endX: 540,
+            },
+          ],
+          fx: ["handprint_choona"],
+          transitionStyle: "torn_paper_left",
+          cameraShake: true,
+        },
+      },
+    ]),
+    vo.relativePath,
+    vo.durationSec,
+    JSON.stringify({ ...DEFAULT_EDITOR_CONFIG, visualStyle: "paper_cartoon_2d" }),
+    now,
+    now
+  );
+
+  const rendered = await renderReelProject(projectId);
+  const absVideo = resolveSafeMediaPath(rendered.renderedVideoPath);
+  assert.ok(absVideo && fs.existsSync(absVideo));
+  assert.ok(fs.statSync(absVideo).size > 20000);
+  assert.ok(rendered.durationSec >= 2);
+  assert.ok(rendered.visualAssetsUsed.every((a) => a.startsWith("paper_cartoon_2d:")));
+
+  db.prepare("DELETE FROM reel_projects WHERE id = ?").run(projectId);
+  const absVo = resolveSafeMediaPath(vo.relativePath);
+  try {
+    if (absVo) fs.unlinkSync(absVo);
+    if (absVideo) fs.unlinkSync(absVideo);
+  } catch {
+    // ignore cleanup
+  }
 });

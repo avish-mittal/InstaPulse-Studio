@@ -28,7 +28,12 @@ interface SceneItem {
 }
 
 interface EditorConfig {
-  visualStyle?: "cartoon_3d" | "cartoon_2d" | "anime" | "cinematic_realistic";
+  visualStyle?:
+    | "paper_cartoon_2d"
+    | "cartoon_3d"
+    | "cartoon_2d"
+    | "anime"
+    | "cinematic_realistic";
   colorFilter: "none" | "cinematic" | "vibrant" | "warm" | "cool";
   vignette: boolean;
   kenBurns: boolean;
@@ -306,7 +311,7 @@ export default function VideoEditorPage() {
                     <div>
                       <label className="mb-1 block text-[11px] text-zinc-400">Visual Style</label>
                       <select
-                        value={project.editor_config.visualStyle || "cartoon_3d"}
+                        value={project.editor_config.visualStyle || "paper_cartoon_2d"}
                         onChange={(e) =>
                           setProject({
                             ...project,
@@ -318,6 +323,7 @@ export default function VideoEditorPage() {
                         }
                         className="studio-input w-full px-2.5 py-2 text-xs"
                       >
+                        <option value="paper_cartoon_2d">2D Paper-Cutout Story</option>
                         <option value="cartoon_3d">3D Pixar Cartoon</option>
                         <option value="cartoon_2d">2D Cartoon / Comic</option>
                         <option value="anime">Anime Illustration</option>

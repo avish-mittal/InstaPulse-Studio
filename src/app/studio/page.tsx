@@ -83,10 +83,10 @@ export default function StudioPage() {
   // Generator Form
   const [topicInput, setTopicInput] = useState("");
   const [angleInput, setAngleInput] = useState("");
-  const [durationSec, setDurationSec] = useState(26);
+  const [durationSec, setDurationSec] = useState(16);
   const [visualStyle, setVisualStyle] = useState<
-    "cartoon_3d" | "cartoon_2d" | "anime" | "cinematic_realistic"
-  >("cartoon_3d");
+    "paper_cartoon_2d" | "cartoon_3d" | "cartoon_2d" | "anime" | "cinematic_realistic"
+  >("paper_cartoon_2d");
   const [genBusy, setGenBusy] = useState(false);
 
   // Tabs
@@ -97,7 +97,7 @@ export default function StudioPage() {
   const [saveBusy, setSaveBusy] = useState(false);
   const [voBusy, setVoBusy] = useState(false);
   const [voEngine, setVoEngine] = useState<
-    "auto" | "gemini" | "elevenlabs" | "openai" | "local_sapi"
+    "auto" | "edge_tts" | "gemini" | "elevenlabs" | "openai" | "local_sapi"
   >("auto");
   const [coverBusy, setCoverBusy] = useState(false);
   const [seoBusy, setSeoBusy] = useState(false);
@@ -120,6 +120,7 @@ export default function StudioPage() {
       const sData = await sRes.json();
       const defStyle = sData.settings?.default_visual_style;
       if (
+        defStyle === "paper_cartoon_2d" ||
         defStyle === "cartoon_3d" ||
         defStyle === "cartoon_2d" ||
         defStyle === "anime" ||
@@ -467,6 +468,7 @@ export default function StudioPage() {
               onChange={(e) =>
                 setVisualStyle(
                   e.target.value as
+                    | "paper_cartoon_2d"
                     | "cartoon_3d"
                     | "cartoon_2d"
                     | "anime"
@@ -475,6 +477,7 @@ export default function StudioPage() {
               }
               className="studio-input px-3 py-2 text-xs"
             >
+              <option value="paper_cartoon_2d">2D Paper-Cutout Story</option>
               <option value="cartoon_3d">3D Pixar Cartoon</option>
               <option value="cartoon_2d">2D Cartoon</option>
               <option value="anime">Anime Art</option>
@@ -485,7 +488,7 @@ export default function StudioPage() {
               onChange={(e) => setDurationSec(Number(e.target.value))}
               className="studio-input px-3 py-2 text-xs"
             >
-              <option value={15}>15s</option>
+              <option value={16}>16s (Story)</option>
               <option value={26}>26s</option>
               <option value={45}>45s</option>
               <option value={60}>60s</option>
@@ -828,6 +831,7 @@ export default function StudioPage() {
                       setVoEngine(
                         e.target.value as
                           | "auto"
+                          | "edge_tts"
                           | "gemini"
                           | "elevenlabs"
                           | "openai"
@@ -836,8 +840,9 @@ export default function StudioPage() {
                     }
                     className="studio-input w-full px-3 py-2 text-xs"
                   >
-                    <option value="auto">Auto (Gemini Studio Voice → Neural)</option>
-                    <option value="gemini">Gemini Native Human Voice</option>
+                    <option value="auto">Auto (Gemini Hindi Storyteller → Madhur)</option>
+                    <option value="gemini">Gemini Human Hindi Voice (Charon)</option>
+                    <option value="edge_tts">Edge Neural Hindi (Madhur)</option>
                     <option value="elevenlabs">ElevenLabs</option>
                     <option value="openai">OpenAI TTS</option>
                     <option value="local_sapi">Local Offline TTS</option>

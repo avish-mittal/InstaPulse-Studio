@@ -23,8 +23,8 @@ export async function POST(req: NextRequest) {
 
     const visualStyle: VisualStyle =
       body.visualStyle ||
-      (getSetting("default_visual_style", "cartoon_3d") as VisualStyle) ||
-      "cartoon_3d";
+      (getSetting("default_visual_style", "paper_cartoon_2d") as VisualStyle) ||
+      "paper_cartoon_2d";
 
     const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
     const pkg = await generateFullReelPackage({
