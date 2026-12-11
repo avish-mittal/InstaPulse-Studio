@@ -5,6 +5,7 @@ import {
   computeBestPostingTimes,
   ensureAccountBootstrappedFromEnv,
   getActiveAccount,
+  pickNextBestScheduleIso,
 } from "@/lib/instagram-api";
 
 export async function GET() {
@@ -27,7 +28,73 @@ export async function GET() {
         : null,
     })),
     bestPostingTimes: account ? computeBestPostingTimes(account.id) : null,
+    nextBestSlot: account ? pickNextBestScheduleIso(account.id) : null,
   });
+}
+
+export async function PATCH() {
+  try {
+    const account = getActiveAccount() || (await ensureAccountBootstrappedFromEnv());
+    if (!account) {
+      return NextResponse.json(
+        { error: "Connect your Instagram account before rescheduling." },
+        { status: 400 }
+      );
+    }
+    const db = getDb();
+    const queued = db
+      .prepare(
+        `SELECT id, title FROM calendar_items
+         WHERE account_id = ? AND publish_status = 'scheduled' AND approval_status != 'rejected'
+         ORDER BY created_at ASC`
+      )
+      .all(account.id) as Array<{ id: string; title: string }>;
+
+    // Keep published slots as occupied collisions, and assign every queued item sequentially from TODAY
+    const publishedOccupied = (
+      db
+        .prepare(
+          `SELECT scheduled_at FROM calendar_items
+           WHERE account_id = ? AND publish_status IN ('uploading', 'processing', 'published')
+             AND scheduled_at IS NOT NULL`
+        )
+        .all(account.id) as Array<{ scheduled_at: string }>
+    ).map((r) => r.scheduled_at);
+
+    const occupied = [...publishedOccupied];
+    const updates: Array<{ id: string; title: string; scheduledAt: string; istDisplay: string }> = [];
+    const now = new Date();
+    const updStmt = db.prepare(
+      "UPDATE calendar_items SET scheduled_at = ?, best_time_score = ?, best_time_reason = ?, updated_at = ? WHERE id = ?"
+    );
+    const nowIso = now.toISOString();
+
+    for (const item of queued) {
+      const pick = pickNextBestScheduleIso(account.id, {
+        now,
+        minLeadMinutes: 15,
+        occupiedIsoList: occupied,
+      });
+      occupied.push(pick.scheduledAt);
+      updStmt.run(pick.scheduledAt, pick.score, pick.reason, nowIso, item.id);
+      updates.push({
+        id: item.id,
+        title: item.title,
+        scheduledAt: pick.scheduledAt,
+        istDisplay: pick.istDisplay,
+      });
+    }
+
+    logAudit("calendar_smart_rescheduled", "calendar_item", account.id, {
+      count: updates.length,
+    });
+    return NextResponse.json({ ok: true, rescheduledCount: updates.length, updates });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Smart reschedule failed" },
+      { status: 400 }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -83,9 +150,13 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
-    if (!body.scheduledAt) {
-      return NextResponse.json({ error: "Scheduled date/time is required." }, { status: 400 });
-    }
+    const autoSlot =
+      !body.scheduledAt || body.scheduledAt === "auto_best"
+        ? pickNextBestScheduleIso(account.id)
+        : null;
+    const effectiveScheduledAt = autoSlot ? autoSlot.scheduledAt : String(body.scheduledAt);
+    const effectiveScore = body.bestTimeScore ?? autoSlot?.score ?? 0;
+    const effectiveReason = body.bestTimeReason ?? autoSlot?.reason ?? null;
 
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
@@ -109,9 +180,9 @@ export async function POST(req: NextRequest) {
       coverPath,
       body.publicVideoUrl || null,
       body.publicCoverUrl || null,
-      body.scheduledAt,
-      body.bestTimeScore || 0,
-      body.bestTimeReason || null,
+      effectiveScheduledAt,
+      effectiveScore,
+      effectiveReason,
       now,
       now
     );

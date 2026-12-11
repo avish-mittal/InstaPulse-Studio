@@ -44,9 +44,19 @@ interface BestTimeSlot {
   reason: string;
 }
 
+interface NextBestSlot {
+  scheduledAt: string;
+  score: number;
+  reason: string;
+  isToday: boolean;
+  istDisplay: string;
+}
+
 export default function CalendarPage() {
   const [items, setItems] = useState<CalendarItem[]>([]);
   const [bestSlots, setBestSlots] = useState<BestTimeSlot[]>([]);
+  const [nextBestSlot, setNextBestSlot] = useState<NextBestSlot | null>(null);
+  const [rescheduling, setRescheduling] = useState(false);
   const [filter, setFilter] = useState<"all" | "pending_approval" | "approved" | "published">(
     "all"
   );
@@ -59,6 +69,30 @@ export default function CalendarPage() {
       const json = await res.json();
       setItems(json.items || []);
       setBestSlots(json.bestPostingTimes?.slots || []);
+      setNextBestSlot(json.nextBestSlot || null);
+    }
+  };
+
+  const handleSmartReschedule = async () => {
+    setRescheduling(true);
+    setBanner(null);
+    try {
+      const res = await fetch("/api/calendar", { method: "PATCH" });
+      const json = await res.json();
+      if (!res.ok) {
+        setBanner({ type: "err", text: json.error || "Smart reschedule failed" });
+      } else {
+        setBanner({
+          type: "ok",
+          text:
+            json.rescheduledCount > 0
+              ? `Smart-scheduled ${json.rescheduledCount} queued Reel(s) to best upload times starting today!`
+              : "No pending/scheduled Reels in queue to reschedule.",
+        });
+        await loadCalendar();
+      }
+    } finally {
+      setRescheduling(false);
     }
   };
 
@@ -178,16 +212,29 @@ export default function CalendarPage() {
           <ShieldCheck className="h-4 w-4 text-emerald-400" />
           <span>Human approval is required before any Reel uploads to Meta Graph API.</span>
         </div>
-        {bestSlots.length > 0 && (
-          <div className="flex items-center gap-1.5 text-zinc-400">
-            <Clock className="h-3.5 w-3.5 text-zinc-500" />
-            <span>Best slot:</span>
-            <span className="font-medium text-white">
-              {bestSlots[0].dayLabel} {bestSlots[0].hourLabel}
-            </span>
-            <span className="tabular-nums rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-              {bestSlots[0].score}/100
-            </span>
+        {(nextBestSlot || bestSlots.length > 0) && (
+          <div className="flex flex-wrap items-center gap-3 text-zinc-400">
+            <div className="flex items-center gap-1.5">
+              <Clock className="h-3.5 w-3.5 text-zinc-500" />
+              <span>Next best upload:</span>
+              <span className="font-medium text-white">
+                {nextBestSlot
+                  ? nextBestSlot.istDisplay
+                  : `${bestSlots[0].dayLabel} ${bestSlots[0].hourLabel}`}
+              </span>
+              <span className="tabular-nums rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                {nextBestSlot ? nextBestSlot.score : bestSlots[0].score}/100
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleSmartReschedule}
+              disabled={rescheduling}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-300 transition hover:bg-emerald-500/20 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${rescheduling ? "animate-spin" : ""}`} />
+              {rescheduling ? "Scheduling..." : "Smart Schedule From Today"}
+            </button>
           </div>
         )}
       </div>

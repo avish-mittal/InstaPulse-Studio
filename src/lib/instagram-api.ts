@@ -1134,6 +1134,44 @@ export async function searchOfficialHashtag(
   };
 }
 
+const IST_OFFSET_MS = 330 * 60 * 1000; // UTC+05:30
+
+export function toIstParts(date: Date): {
+  year: number;
+  month: number; // 0..11
+  day: number; // 1..31
+  dayOfWeek: number; // 0..6
+  hour: number; // 0..23
+  minute: number; // 0..59
+} {
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  return {
+    year: ist.getUTCFullYear(),
+    month: ist.getUTCMonth(),
+    day: ist.getUTCDate(),
+    dayOfWeek: ist.getUTCDay(),
+    hour: ist.getUTCHours(),
+    minute: ist.getUTCMinutes(),
+  };
+}
+
+export function fromIstParts(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute = 0
+): Date {
+  const utcMs = Date.UTC(year, month, day, hour, minute, 0, 0) - IST_OFFSET_MS;
+  return new Date(utcMs);
+}
+
+function formatHour12(hour: number): string {
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  const ampm = hour < 12 ? "AM" : "PM";
+  return `${h12}:00 ${ampm}`;
+}
+
 export function computeBestPostingTimes(accountId: string): {
   insufficientData: boolean;
   totalAnalyzedPosts: number;
@@ -1172,8 +1210,9 @@ export function computeBestPostingTimes(accountId: string): {
   for (const row of rows) {
     const dt = new Date(row.timestamp);
     if (Number.isNaN(dt.getTime())) continue;
-    const day = dt.getDay();
-    const hour = dt.getHours();
+    const ist = toIstParts(dt);
+    const day = ist.dayOfWeek;
+    const hour = ist.hour;
     const key = `${day}-${hour}`;
     const entry = buckets.get(key) || { day, hour, rates: [], views: [] };
     entry.rates.push(row.engagement_rate || 0);
@@ -1193,19 +1232,19 @@ export function computeBestPostingTimes(accountId: string): {
       const avgRate = b.rates.reduce((a, c) => a + c, 0) / b.rates.length;
       const avgViews = b.views.reduce((a, c) => a + c, 0) / b.views.length;
       const score = Math.min(100, Math.round((avgRate / maxRate) * 85 + Math.min(15, b.rates.length * 5)));
-      const hour12 = b.hour % 12 === 0 ? 12 : b.hour % 12;
-      const ampm = b.hour < 12 ? "AM" : "PM";
       return {
         dayOfWeek: b.day,
         dayLabel: dayNames[b.day],
         hour: b.hour,
-        hourLabel: `${hour12}:00 ${ampm}`,
+        hourLabel: formatHour12(b.hour),
         score,
         sampleSize: b.rates.length,
         avgEngagementRate: Number(avgRate.toFixed(2)),
-        reason: `Based on ${b.rates.length} historical post(s) averaging ${avgRate.toFixed(
-          2
-        )}% engagement and ${Math.round(avgViews).toLocaleString()} views/reach.`,
+        reason: `Based on ${b.rates.length} historical post(s) at ${formatHour12(
+          b.hour
+        )} IST averaging ${avgRate.toFixed(2)}% engagement and ${Math.round(
+          avgViews
+        ).toLocaleString()} views/reach.`,
       };
     })
     .sort((a, b) => b.score - a.score)
@@ -1215,6 +1254,158 @@ export function computeBestPostingTimes(accountId: string): {
     insufficientData: false,
     totalAnalyzedPosts: rows.length,
     slots,
+  };
+}
+
+// India Reels prime engagement priors (IST hours) used as tie-breakers & fallback when no history exists for that hour
+const INDIA_PRIME_HOUR_PRIORS: Record<number, number> = {
+  19: 75,
+  20: 74,
+  18: 72,
+  21: 70,
+  17: 68,
+  12: 65,
+  16: 64,
+  13: 62,
+  9: 60,
+  11: 59,
+  22: 58,
+};
+
+export interface SmartSchedulePick {
+  scheduledAt: string;
+  score: number;
+  reason: string;
+  isToday: boolean;
+  istDisplay: string;
+}
+
+/**
+ * Picks the smartest upcoming upload slot in IST starting TODAY (dayOffset = 0),
+ * blending account best-time analytics with India prime hours and avoiding collisions
+ * within ±3 hours of already-scheduled/published Reels.
+ */
+export function pickNextBestScheduleIso(
+  accountId: string,
+  opts?: {
+    now?: Date;
+    minLeadMinutes?: number;
+    occupiedIsoList?: string[];
+  }
+): SmartSchedulePick {
+  const now = opts?.now || new Date();
+  const minLeadMs = (opts?.minLeadMinutes ?? 15) * 60 * 1000;
+  const earliestAllowedMs = now.getTime() + minLeadMs;
+
+  const best = computeBestPostingTimes(accountId);
+  const db = getDb();
+
+  const occupiedTimestampsMs: number[] = (
+    opts?.occupiedIsoList ??
+    (
+      db
+        .prepare(
+          `SELECT scheduled_at FROM calendar_items
+           WHERE account_id = ?
+             AND publish_status IN ('scheduled', 'uploading', 'processing', 'published')
+             AND approval_status != 'rejected'
+             AND scheduled_at IS NOT NULL`
+        )
+        .all(accountId) as Array<{ scheduled_at: string }>
+    ).map((r) => r.scheduled_at)
+  )
+    .map((iso) => new Date(iso).getTime())
+    .filter((ms) => Number.isFinite(ms));
+
+  const hasCollision = (candidateMs: number) =>
+    occupiedTimestampsMs.some((occMs) => Math.abs(occMs - candidateMs) < 3 * 3600 * 1000);
+
+  // Aggregate best scores by IST hour across the account's synced posts
+  const hourBestSlot = new Map<number, BestTimeSlot>();
+  for (const s of best.slots) {
+    const existing = hourBestSlot.get(s.hour);
+    if (!existing || s.score > existing.score) {
+      hourBestSlot.set(s.hour, s);
+    }
+  }
+
+  const candidateHours = Array.from(
+    new Set([
+      ...best.slots.map((s) => s.hour),
+      ...Object.keys(INDIA_PRIME_HOUR_PRIORS).map(Number),
+    ])
+  ).sort((a, b) => a - b);
+
+  const dayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const nowIst = toIstParts(now);
+
+  // Walk day by day starting TODAY (dayOffset = 0)
+  for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
+    const dayRefUtc = new Date(
+      Date.UTC(nowIst.year, nowIst.month, nowIst.day + dayOffset, 12, 0, 0) - IST_OFFSET_MS
+    );
+    const dayIst = toIstParts(dayRefUtc);
+    const dayLabel = dayOffset === 0 ? "Today" : dayOffset === 1 ? "Tomorrow" : dayNames[dayIst.dayOfWeek];
+
+    const dayCandidates: Array<{
+      date: Date;
+      score: number;
+      reason: string;
+      hour: number;
+    }> = [];
+
+    for (const hour of candidateHours) {
+      // Skip late-night dead hours (midnight..6 AM IST) unless explicitly top-scored in history
+      const exactDaySlot = best.slots.find(
+        (s) => s.dayOfWeek === dayIst.dayOfWeek && s.hour === hour
+      );
+      const hourSlot = hourBestSlot.get(hour);
+      const primePrior = INDIA_PRIME_HOUR_PRIORS[hour] || 50;
+      if (hour < 7 && !exactDaySlot && !hourSlot) continue;
+
+      const candidateDate = fromIstParts(dayIst.year, dayIst.month, dayIst.day, hour, 0);
+      const candidateMs = candidateDate.getTime();
+      if (candidateMs < earliestAllowedMs) continue;
+      if (hasCollision(candidateMs)) continue;
+
+      let score = primePrior;
+      let reason = `Prime India Reels window (${dayLabel} ${formatHour12(hour)} IST).`;
+      if (exactDaySlot) {
+        score = Math.min(100, Math.round(exactDaySlot.score * 0.92 + primePrior * 0.08));
+        reason = `${dayLabel} ${formatHour12(hour)} IST — ${exactDaySlot.reason}`;
+      } else if (hourSlot) {
+        score = Math.min(98, Math.round(hourSlot.score * 0.88 + primePrior * 0.12));
+        reason = `${dayLabel} ${formatHour12(hour)} IST — matches your top ${formatHour12(
+          hour
+        )} IST engagement window (${hourSlot.avgEngagementRate}% avg engagement).`;
+      }
+
+      dayCandidates.push({ date: candidateDate, score, reason, hour });
+    }
+
+    if (dayCandidates.length > 0) {
+      // Pick the highest-scoring slot on this day; break ties by earliest upcoming hour
+      dayCandidates.sort((a, b) => b.score - a.score || a.hour - b.hour);
+      const winner = dayCandidates[0];
+      return {
+        scheduledAt: winner.date.toISOString(),
+        score: winner.score,
+        reason: winner.reason,
+        isToday: dayOffset === 0,
+        istDisplay: `${dayLabel} ${formatHour12(winner.hour)} IST`,
+      };
+    }
+  }
+
+  // Final safety fallback: 30 minutes from now
+  const fallback = new Date(now.getTime() + 30 * 60 * 1000);
+  const fIst = toIstParts(fallback);
+  return {
+    scheduledAt: fallback.toISOString(),
+    score: 65,
+    reason: `Scheduled for Today ${formatHour12(fIst.hour)} IST (next immediate open slot).`,
+    isToday: true,
+    istDisplay: `Today ${formatHour12(fIst.hour)} IST`,
   };
 }
 

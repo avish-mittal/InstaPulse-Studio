@@ -99,6 +99,23 @@ export default function VideoEditorPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     void loadProjects(params.get("project") || undefined);
+    void (async () => {
+      try {
+        const res = await fetch("/api/calendar", { cache: "no-store" });
+        if (res.ok) {
+          const j = await res.json();
+          if (j.nextBestSlot?.scheduledAt) {
+            const d = new Date(j.nextBestSlot.scheduledAt);
+            const localIso = new Date(d.getTime() - d.getTimezoneOffset() * 60000)
+              .toISOString()
+              .slice(0, 16);
+            setScheduleAt(localIso);
+          }
+        }
+      } catch {
+        // ignore
+      }
+    })();
   }, []);
 
   const saveProjectEdits = async (p: ReelProject) => {
@@ -624,9 +641,28 @@ export default function VideoEditorPage() {
 
               {project.rendered_video_path && (
                 <div className="mt-4 space-y-2.5 border-t border-white/[0.06] pt-4">
-                  <label className="block text-[11px] font-medium text-zinc-400">
-                    Schedule for Human Review
-                  </label>
+                  <div className="flex items-center justify-between">
+                    <label className="block text-[11px] font-medium text-zinc-400">
+                      Schedule for Human Review (Best Time)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await fetch("/api/calendar", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            projectId: project.id,
+                            scheduledAt: "auto_best",
+                          }),
+                        });
+                        if (res.ok) router.push("/calendar");
+                      }}
+                      className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
+                    >
+                      Auto-Pick Best Today →
+                    </button>
+                  </div>
                   <div className="flex gap-2">
                     <input
                       type="datetime-local"

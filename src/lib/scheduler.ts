@@ -100,7 +100,10 @@ export async function runScheduledPublishTick(): Promise<void> {
           ? new Date(lastPublishedRow.published_at).getTime()
           : 0;
         const latestActivityMs = Math.max(lastRunMs, lastPubMs);
-        const intervalDue = now - latestActivityMs >= ap.intervalHours * 3600 * 1000;
+        const queueEmptyAndReady =
+          queuedCount === 0 && (ap.lastStatus !== "completed" || now - lastRunMs >= 2 * 3600 * 1000);
+        const intervalDue =
+          queueEmptyAndReady || now - latestActivityMs >= ap.intervalHours * 3600 * 1000;
 
         if ((ap.autoPublish || queuedCount < ap.targetQueue) && intervalDue) {
           await runAutopilotCycle().catch(() => {});

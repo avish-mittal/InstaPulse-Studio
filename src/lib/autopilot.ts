@@ -8,9 +8,9 @@ import {
 import { generateReelCover } from "./cover-generator";
 import { getDb, getSetting, logAudit, resolvePublicMediaBaseUrl, setSetting } from "./db";
 import {
-  computeBestPostingTimes,
   ensureAccountBootstrappedFromEnv,
   getActiveAccount,
+  pickNextBestScheduleIso,
   publishReelToInstagram,
   syncAccountAnalytics,
 } from "./instagram-api";
@@ -80,42 +80,6 @@ export function getAutopilotStatus(): AutopilotStatus {
     lastStatus: getSetting("autopilot_last_status", "idle"),
     lastStep: getSetting("autopilot_last_step", ""),
     lastError: getSetting("autopilot_last_error", ""),
-  };
-}
-
-function pickNextBestScheduleIso(accountId: string): {
-  scheduledAt: string;
-  score: number;
-  reason: string;
-} {
-  const best = computeBestPostingTimes(accountId);
-  const now = new Date();
-
-  if (!best.insufficientData && best.slots.length > 0) {
-    const top = best.slots[0];
-    const candidate = new Date(now);
-    candidate.setMinutes(0, 0, 0);
-    for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
-      const test = new Date(candidate);
-      test.setDate(candidate.getDate() + dayOffset);
-      test.setHours(top.hour, 0, 0, 0);
-      if (test.getDay() === top.dayOfWeek && test.getTime() > now.getTime() + 2 * 3600 * 1000) {
-        return {
-          scheduledAt: test.toISOString(),
-          score: top.score,
-          reason: top.reason,
-        };
-      }
-    }
-  }
-
-  const fallback = new Date(now);
-  fallback.setDate(fallback.getDate() + 1);
-  fallback.setHours(18, 0, 0, 0);
-  return {
-    scheduledAt: fallback.toISOString(),
-    score: 0,
-    reason: "Scheduled for 6:00 PM tomorrow (needs >=3 synced posts to score historical windows).",
   };
 }
 
@@ -422,7 +386,7 @@ export async function runAutopilotCycle(): Promise<{
     const bestSlot = pickNextBestScheduleIso(account.id);
     const calendarItemId = crypto.randomUUID();
     const calNow = new Date().toISOString();
-    const effectiveScheduleAt = canAutoApprove ? calNow : bestSlot.scheduledAt;
+    const effectiveScheduleAt = bestSlot.scheduledAt;
 
     db.prepare(
       `INSERT INTO calendar_items (
@@ -452,9 +416,11 @@ export async function runAutopilotCycle(): Promise<{
 
     let publishedNow = false;
     let publishNote = "";
-    if (canAutoApprove) {
+    const isDueRightNow =
+      new Date(effectiveScheduleAt).getTime() <= Date.now() + 10 * 60 * 1000;
+    if (canAutoApprove && isDueRightNow) {
       if (publicMediaBase.startsWith("https://")) {
-        setStep("9/9 Publishing improved Reel directly to Instagram (24h loop)");
+        setStep("9/9 Publishing Reel right at best upload window");
         try {
           await publishReelToInstagram(calendarItemId);
           publishedNow = true;
@@ -472,10 +438,10 @@ export async function runAutopilotCycle(): Promise<{
     setSetting(
       "autopilot_last_step",
       publishedNow
-        ? `Published "${pkg.title}" (QC ${qualityReport.overallScore}/100) — waiting 24h to analyze results`
+        ? `Published "${pkg.title}" (QC ${qualityReport.overallScore}/100) at ${bestSlot.istDisplay}`
         : canAutoApprove
-        ? `Auto-approved "${pkg.title}" (QC ${qualityReport.overallScore}/100)`
-        : `Queued "${pkg.title}" (QC ${qualityReport.overallScore}/100) for approval`
+        ? `Auto-scheduled "${pkg.title}" (QC ${qualityReport.overallScore}/100) for ${bestSlot.istDisplay}`
+        : `Queued "${pkg.title}" (QC ${qualityReport.overallScore}/100) for ${bestSlot.istDisplay}`
     );
     setSetting("autopilot_last_error", publishNote);
 

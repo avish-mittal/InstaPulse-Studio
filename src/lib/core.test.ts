@@ -8,9 +8,12 @@ import { decryptSecret, encryptSecret, maskSecret } from "./crypto";
 import { getDb, getSetting, getVaultSecret, setVaultSecret } from "./db";
 import {
   computeBestPostingTimes,
+  fromIstParts,
   getHashtagQuotaUsage,
+  pickNextBestScheduleIso,
   publishReelToInstagram,
   sanitizeAccessToken,
+  toIstParts,
 } from "./instagram-api";
 import { scoreContentPackage } from "./quality-gate";
 import { DATA_DIR, resolveSafeMediaPath } from "./storage";
@@ -405,4 +408,48 @@ test("Paper-cutout 2D animation pipeline renders a real 1080x1920 MP4 story reel
   } catch {
     // ignore cleanup
   }
+});
+
+test("Smart scheduler picks best upcoming IST slot starting TODAY and avoids collisions", () => {
+  const db = getDb();
+  const accId = `test-sched-${crypto.randomUUID()}`;
+  const nowStr = new Date().toISOString();
+  const enc = encryptSecret("dummy");
+
+  db.prepare(
+    `INSERT INTO ig_accounts (
+      id, ig_user_id, username, auth_mode, token_ciphertext, token_iv, token_tag, is_active, created_at
+    ) VALUES (?, ?, ?, 'facebook_graph', ?, ?, ?, 0, ?)`
+  ).run(accId, `ig-${accId}`, `sched_${Date.now()}`, enc.ciphertext, enc.iv, enc.authTag, nowStr);
+
+  // Historical posts peaking at 5:00 PM IST (17:00) and 8:00 PM IST (20:00)
+  const samples = [
+    fromIstParts(2026, 11, 8, 17, 0).toISOString(),
+    fromIstParts(2026, 11, 9, 17, 0).toISOString(),
+    fromIstParts(2026, 11, 10, 20, 0).toISOString(),
+  ];
+  samples.forEach((ts, i) => {
+    db.prepare(
+      `INSERT INTO ig_media (
+        id, account_id, ig_media_id, timestamp, engagement_rate, views, reach, last_synced_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(crypto.randomUUID(), accId, `m-${accId}-${i}`, ts, i === 2 ? 4.0 : 9.5, 2000, 1500, nowStr);
+  });
+
+  // Simulate current time: Today Dec 11 2026 14:10 IST -> should pick Today 17:00 IST (5:00 PM)
+  const fakeNow = fromIstParts(2026, 11, 11, 14, 10);
+  const pick1 = pickNextBestScheduleIso(accId, { now: fakeNow, occupiedIsoList: [] });
+  assert.equal(pick1.isToday, true);
+  assert.equal(toIstParts(new Date(pick1.scheduledAt)).hour, 17);
+
+  // If 17:00 IST today is occupied, second Reel today should pick non-colliding 20:00+ IST today
+  const pick2 = pickNextBestScheduleIso(accId, {
+    now: fakeNow,
+    occupiedIsoList: [pick1.scheduledAt],
+  });
+  assert.equal(pick2.isToday, true);
+  assert.ok(toIstParts(new Date(pick2.scheduledAt)).hour >= 20);
+
+  db.prepare("DELETE FROM ig_media WHERE account_id = ?").run(accId);
+  db.prepare("DELETE FROM ig_accounts WHERE id = ?").run(accId);
 });
