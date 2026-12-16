@@ -239,14 +239,24 @@ export async function runAutopilotCycle(): Promise<{
     const coverAccents = ["#F43F5E", "#06B6D4", "#F59E0B", "#8B5CF6", "#10B981"];
     const coverBadges = ["TRENDING NOW", "WATCH THIS", "REALITY CHECK", "DON'T MISS", "2026 UPDATE"];
     const styleIdx = Math.floor(Math.random() * 100);
-    const baseCoverConfig = {
-      template: coverTemplates[styleIdx % coverTemplates.length],
-      headline: pkg.coverHeadline || pkg.title,
-      subheadline: pkg.coverSubheadline || pkg.hook,
-      badgeText: coverBadges[styleIdx % coverBadges.length],
-      accentColor: coverAccents[styleIdx % coverAccents.length],
-      backgroundColor: "#0F172A",
-    };
+    const baseCoverConfig =
+      visualStyle === "paper_cartoon_2d"
+        ? {
+            template: "paper_cutout" as const,
+            headline: pkg.coverHeadline || pkg.title,
+            subheadline: pkg.coverSubheadline || pkg.hook,
+            badgeText: "",
+            accentColor: "#C91D1D",
+            backgroundColor: "#5B7D99",
+          }
+        : {
+            template: coverTemplates[styleIdx % coverTemplates.length],
+            headline: pkg.coverHeadline || pkg.title,
+            subheadline: pkg.coverSubheadline || pkg.hook,
+            badgeText: coverBadges[styleIdx % coverBadges.length],
+            accentColor: coverAccents[styleIdx % coverAccents.length],
+            backgroundColor: "#0F172A",
+          };
 
     let selectedAudioId: string | null = null;
     const moodQuery = [pkg.audioRecommendation?.mood, pkg.audioRecommendation?.genre]

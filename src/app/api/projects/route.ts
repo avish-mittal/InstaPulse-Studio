@@ -61,12 +61,12 @@ export async function POST(req: NextRequest) {
         JSON.stringify(body.audio_recommendation || {}),
         JSON.stringify(
           body.cover_config || {
-            template: "gradient_bold",
+            template: "paper_cutout",
             headline: title.slice(0, 28),
             subheadline: "",
-            badgeText: "REELS",
-            accentColor: "#F43F5E",
-            backgroundColor: "#0F172A",
+            badgeText: "",
+            accentColor: "#C91D1D",
+            backgroundColor: "#5B7D99",
           }
         ),
         JSON.stringify(

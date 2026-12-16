@@ -7,6 +7,7 @@ import { PillBadge, StatusAlert } from "@/components/ui";
 import {
   Clapperboard,
   Image as ImageIcon,
+  Layers,
   Mic,
   Music,
   Plus,
@@ -15,6 +16,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  UserCheck,
   Wand2,
 } from "lucide-react";
 
@@ -53,7 +55,7 @@ interface ReelProject {
   voiceover_duration_sec: number;
   cover_path: string | null;
   cover_config: {
-    template: "gradient_bold" | "editorial_glass" | "neon_pulse" | "split_frame";
+    template: "paper_cutout" | "gradient_bold" | "editorial_glass" | "neon_pulse" | "split_frame";
     headline: string;
     subheadline: string;
     badgeText: string;
@@ -61,6 +63,40 @@ interface ReelProject {
     backgroundColor: string;
   };
   rendered_video_path: string | null;
+  series_id?: string | null;
+  part_number?: number | null;
+  character_ids_json?: string | null;
+}
+
+interface CharacterPersonaItem {
+  id: string;
+  name: string;
+  role_description: string;
+  visual_appearance: {
+    skinTone: string;
+    shirtColor: string;
+    pantsColor: string;
+    shirtPattern: string;
+    headwear: string;
+    defaultProp?: string;
+    visualPromptPrefix?: string;
+  };
+  voice_engine: string;
+  voice_id: string;
+}
+
+interface ContentSeriesItem {
+  id: string;
+  title: string;
+  premise: string;
+  visual_style: string;
+  default_character_ids: string[];
+  narrator_voice_engine: string;
+  narrator_voice_id: string;
+  tag_prefix: string;
+  total_parts_planned: number;
+  parts_count?: number;
+  next_part_number?: number;
 }
 
 interface AudioTrack {
@@ -79,6 +115,22 @@ export default function StudioPage() {
   const [selectedId, setSelectedId] = useState<string>("");
   const [project, setProject] = useState<ReelProject | null>(null);
   const [audioTracks, setAudioTracks] = useState<AudioTrack[]>([]);
+  const [seriesList, setSeriesList] = useState<ContentSeriesItem[]>([]);
+  const [characters, setCharacters] = useState<CharacterPersonaItem[]>([]);
+  const [selectedSeriesId, setSelectedSeriesId] = useState<string>("");
+  const [partNumberInput, setPartNumberInput] = useState<number>(1);
+  const [selectedCharIds, setSelectedCharIds] = useState<string[]>([]);
+  const [showNewSeries, setShowNewSeries] = useState(false);
+  const [newSeriesTitle, setNewSeriesTitle] = useState("");
+  const [newSeriesPremise, setNewSeriesPremise] = useState("");
+  const [newSeriesVoice, setNewSeriesVoice] = useState("hi-IN-MadhurNeural");
+  const [showNewChar, setShowNewChar] = useState(false);
+  const [newCharName, setNewCharName] = useState("");
+  const [newCharRole, setNewCharRole] = useState("");
+  const [newCharShirt, setNewCharShirt] = useState("#5D7B4A");
+  const [newCharPants, setNewCharPants] = useState("#D8CFC0");
+  const [newCharHeadwear, setNewCharHeadwear] = useState("short_black");
+  const [newCharVoice, setNewCharVoice] = useState("hi-IN-MadhurNeural");
 
   // Generator Form
   const [topicInput, setTopicInput] = useState("");
@@ -111,11 +163,21 @@ export default function StudioPage() {
   const [statusMsg, setStatusMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadData = async (preferredId?: string) => {
-    const [pRes, aRes, sRes] = await Promise.all([
+    const [pRes, aRes, sRes, serRes, charRes] = await Promise.all([
       fetch("/api/projects", { cache: "no-store" }),
       fetch("/api/audio", { cache: "no-store" }),
       fetch("/api/settings", { cache: "no-store" }),
+      fetch("/api/series", { cache: "no-store" }),
+      fetch("/api/characters", { cache: "no-store" }),
     ]);
+    if (serRes.ok) {
+      const serData = await serRes.json();
+      setSeriesList(serData.series || []);
+    }
+    if (charRes.ok) {
+      const charData = await charRes.json();
+      setCharacters(charData.characters || []);
+    }
     if (sRes.ok) {
       const sData = await sRes.json();
       const defStyle = sData.settings?.default_visual_style;
@@ -177,6 +239,9 @@ export default function StudioPage() {
           angle: angleInput,
           durationSec,
           visualStyle,
+          seriesId: selectedSeriesId || null,
+          partNumber: selectedSeriesId ? partNumberInput : undefined,
+          characterIds: selectedCharIds,
           saveProject: true,
         }),
       });
@@ -197,6 +262,14 @@ export default function StudioPage() {
             json.project,
             ...prev.filter((p) => p.id !== json.project.id),
           ]);
+          if (selectedSeriesId) {
+            setPartNumberInput((n) => n + 1);
+            const serRes = await fetch("/api/series", { cache: "no-store" });
+            if (serRes.ok) {
+              const serData = await serRes.json();
+              setSeriesList(serData.series || []);
+            }
+          }
         } else {
           await loadData(json.projectId);
         }
@@ -503,8 +576,262 @@ export default function StudioPage() {
               ) : (
                 <Wand2 className="h-3.5 w-3.5" />
               )}
-              {genBusy ? "Drafting..." : "Generate"}
+              {genBusy ? "Drafting..." : selectedSeriesId ? `Generate Part ${partNumberInput}` : "Generate"}
             </button>
+          </div>
+
+          {/* Series Mode & Locked Character Personas */}
+          <div className="mt-3 space-y-2.5 border-t border-white/[0.06] pt-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1 font-medium text-zinc-300">
+                <Layers className="h-3.5 w-3.5 text-rose-400" />
+                Series Mode:
+              </span>
+              <select
+                value={selectedSeriesId}
+                onChange={(e) => {
+                  const sid = e.target.value;
+                  setSelectedSeriesId(sid);
+                  const found = seriesList.find((s) => s.id === sid);
+                  if (found) {
+                    setPartNumberInput(found.next_part_number || 1);
+                    if (found.default_character_ids?.length) {
+                      setSelectedCharIds(found.default_character_ids);
+                    }
+                  }
+                }}
+                className="studio-input px-2.5 py-1.5 text-xs"
+              >
+                <option value="">Standalone Reel (No Series)</option>
+                {seriesList.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title} ({s.parts_count || 0} parts — next {s.tag_prefix} {s.next_part_number || 1})
+                  </option>
+                ))}
+              </select>
+              {selectedSeriesId && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-zinc-400">Part #</span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={partNumberInput}
+                    onChange={(e) => setPartNumberInput(Math.max(1, Number(e.target.value) || 1))}
+                    className="studio-input w-16 px-2 py-1 text-xs"
+                  />
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowNewSeries((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/[0.08]"
+              >
+                <Plus className="h-3 w-3" />
+                New Series
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowNewChar((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/[0.08]"
+              >
+                <UserCheck className="h-3 w-3" />
+                New Character
+              </button>
+            </div>
+
+            {/* Locked Character Personas */}
+            {characters.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-zinc-500">Locked Characters & Voice:</span>
+                {characters.map((c) => {
+                  const active = selectedCharIds.includes(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() =>
+                        setSelectedCharIds((prev) =>
+                          prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id]
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] transition ${
+                        active
+                          ? "border-rose-500/60 bg-rose-500/15 text-white"
+                          : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      <span
+                        className="h-2.5 w-2.5 rounded-full border border-white/20"
+                        style={{ backgroundColor: c.visual_appearance.shirtColor }}
+                      />
+                      <span>{c.name}</span>
+                      {c.voice_id && (
+                        <span className="text-[10px] text-zinc-500">({c.voice_id})</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Inline New Series Creator */}
+            {showNewSeries && (
+              <div className="grid gap-2 rounded-xl border border-white/[0.08] bg-black/25 p-3 sm:grid-cols-4">
+                <input
+                  type="text"
+                  placeholder="Series Title (e.g. Mistri & Painter)"
+                  value={newSeriesTitle}
+                  onChange={(e) => setNewSeriesTitle(e.target.value)}
+                  className="studio-input px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Premise / Story Arc"
+                  value={newSeriesPremise}
+                  onChange={(e) => setNewSeriesPremise(e.target.value)}
+                  className="studio-input px-2.5 py-1.5 text-xs sm:col-span-2"
+                />
+                <div className="flex gap-1.5">
+                  <select
+                    value={newSeriesVoice}
+                    onChange={(e) => setNewSeriesVoice(e.target.value)}
+                    className="studio-input flex-1 px-2 py-1.5 text-xs"
+                  >
+                    <option value="hi-IN-MadhurNeural">Madhur (Hinglish)</option>
+                    <option value="en-IN-PrabhatNeural">Prabhat (Indian EN)</option>
+                    <option value="hi-IN-SwaraNeural">Swara (Hindi Female)</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!newSeriesTitle.trim()) return;
+                      const res = await fetch("/api/series", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          title: newSeriesTitle.trim(),
+                          premise: newSeriesPremise.trim(),
+                          visual_style: visualStyle,
+                          default_character_ids: selectedCharIds,
+                          narrator_voice_engine: "edge_tts",
+                          narrator_voice_id: newSeriesVoice,
+                        }),
+                      });
+                      const json = await res.json();
+                      if (res.ok && json.series) {
+                        setSeriesList((prev) => [json.series, ...prev]);
+                        setSelectedSeriesId(json.series.id);
+                        setPartNumberInput(1);
+                        setNewSeriesTitle("");
+                        setNewSeriesPremise("");
+                        setShowNewSeries(false);
+                      }
+                    }}
+                    className="rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-600"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Inline New Character Creator */}
+            {showNewChar && (
+              <div className="grid gap-2 rounded-xl border border-white/[0.08] bg-black/25 p-3 sm:grid-cols-6">
+                <input
+                  type="text"
+                  placeholder="Name (e.g. Bunty)"
+                  value={newCharName}
+                  onChange={(e) => setNewCharName(e.target.value)}
+                  className="studio-input px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="text"
+                  placeholder="Role / Personality"
+                  value={newCharRole}
+                  onChange={(e) => setNewCharRole(e.target.value)}
+                  className="studio-input px-2.5 py-1.5 text-xs sm:col-span-2"
+                />
+                <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                  <label className="flex items-center gap-1">
+                    Shirt
+                    <input
+                      type="color"
+                      value={newCharShirt}
+                      onChange={(e) => setNewCharShirt(e.target.value)}
+                      className="h-6 w-7 cursor-pointer rounded border-0 bg-transparent"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1">
+                    Pants
+                    <input
+                      type="color"
+                      value={newCharPants}
+                      onChange={(e) => setNewCharPants(e.target.value)}
+                      className="h-6 w-7 cursor-pointer rounded border-0 bg-transparent"
+                    />
+                  </label>
+                </div>
+                <select
+                  value={newCharHeadwear}
+                  onChange={(e) => setNewCharHeadwear(e.target.value)}
+                  className="studio-input px-2 py-1.5 text-xs"
+                >
+                  <option value="short_black">Short Hair</option>
+                  <option value="spiky_black">Spiky Hair</option>
+                  <option value="yellow_cap">Yellow Cap</option>
+                  <option value="red_cap">Red Cap</option>
+                  <option value="headlamp_cap">Headlamp Cap</option>
+                  <option value="glasses">Glasses</option>
+                  <option value="beard">Beard</option>
+                  <option value="hoodie_up">Hoodie Up</option>
+                </select>
+                <div className="flex gap-1.5">
+                  <select
+                    value={newCharVoice}
+                    onChange={(e) => setNewCharVoice(e.target.value)}
+                    className="studio-input flex-1 px-2 py-1.5 text-xs"
+                  >
+                    <option value="hi-IN-MadhurNeural">Madhur</option>
+                    <option value="en-IN-PrabhatNeural">Prabhat</option>
+                    <option value="hi-IN-SwaraNeural">Swara</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!newCharName.trim()) return;
+                      const res = await fetch("/api/characters", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                          name: newCharName.trim(),
+                          role_description: newCharRole.trim(),
+                          visual_appearance: {
+                            shirtColor: newCharShirt,
+                            pantsColor: newCharPants,
+                            headwear: newCharHeadwear,
+                            visualPromptPrefix: `Consistent character ${newCharName.trim()}: ${newCharRole.trim()}`,
+                          },
+                          voice_engine: "edge_tts",
+                          voice_id: newCharVoice,
+                        }),
+                      });
+                      const json = await res.json();
+                      if (res.ok && json.character) {
+                        setCharacters((prev) => [...prev, json.character]);
+                        setSelectedCharIds((prev) => [...prev, json.character.id]);
+                        setNewCharName("");
+                        setNewCharRole("");
+                        setShowNewChar(false);
+                      }
+                    }}
+                    className="rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-600"
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </form>
 
@@ -523,10 +850,35 @@ export default function StudioPage() {
             {projects.length === 0 && <option value="">No projects yet</option>}
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
+                {p.part_number ? `[PART ${p.part_number}] ` : ""}
                 {p.title}
               </option>
             ))}
           </select>
+          {project?.series_id && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedSeriesId(project.series_id || "");
+                setPartNumberInput((project.part_number || 1) + 1);
+                if (project.character_ids_json) {
+                  try {
+                    const parsed = JSON.parse(project.character_ids_json) as string[];
+                    if (Array.isArray(parsed)) setSelectedCharIds(parsed);
+                  } catch {
+                    // ignore
+                  }
+                }
+                setTopicInput(
+                  `Continue from Part ${project.part_number || 1}: ${project.title}`
+                );
+              }}
+              className="mt-2.5 inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20"
+            >
+              <Sparkles className="h-3 w-3" />
+              Draft Next Part (Part {(project.part_number || 1) + 1})
+            </button>
+          )}
         </div>
       </div>
 
@@ -985,7 +1337,7 @@ export default function StudioPage() {
                 />
                 <div className="grid grid-cols-2 gap-2">
                   <select
-                    value={project.cover_config?.template || "gradient_bold"}
+                    value={project.cover_config?.template || "paper_cutout"}
                     onChange={(e) =>
                       setProject({
                         ...project,
@@ -997,6 +1349,7 @@ export default function StudioPage() {
                     }
                     className="studio-input px-2.5 py-2 text-xs"
                   >
+                    <option value="paper_cutout">2D Paper Cutout</option>
                     <option value="gradient_bold">Gradient Bold</option>
                     <option value="editorial_glass">Editorial Glass</option>
                     <option value="neon_pulse">Neon Pulse</option>

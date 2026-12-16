@@ -15,6 +15,9 @@ export async function POST(req: NextRequest) {
       tone?: string;
       visualStyle?: VisualStyle;
       saveProject?: boolean;
+      seriesId?: string | null;
+      partNumber?: number;
+      characterIds?: string[];
     };
 
     if (!body.topic?.trim()) {
@@ -34,6 +37,9 @@ export async function POST(req: NextRequest) {
       durationSec: body.durationSec,
       tone: body.tone,
       visualStyle,
+      seriesId: body.seriesId || null,
+      partNumber: body.partNumber,
+      characterIds: body.characterIds,
     });
 
     let projectId: string | null = null;
@@ -41,14 +47,30 @@ export async function POST(req: NextRequest) {
     if (body.saveProject !== false) {
       projectId = crypto.randomUUID();
       const now = new Date().toISOString();
-      const coverConfig = {
-        template: "gradient_bold",
-        headline: pkg.coverHeadline || pkg.title,
-        subheadline: pkg.coverSubheadline || pkg.hook,
-        badgeText: "REEL GUIDE",
-        accentColor: "#F43F5E",
-        backgroundColor: "#0F172A",
-      };
+      const seriesBadge = pkg.seriesContext
+        ? `${pkg.seriesContext.tagPrefix} ${pkg.seriesContext.partNumber}`
+        : "";
+      const coverConfig =
+        visualStyle === "paper_cartoon_2d"
+          ? {
+              template: "paper_cutout",
+              headline: pkg.coverHeadline || pkg.title,
+              subheadline: pkg.coverSubheadline || pkg.hook,
+              badgeText: seriesBadge,
+              accentColor: "#C91D1D",
+              backgroundColor: "#5B7D99",
+            }
+          : {
+              template: "gradient_bold",
+              headline: pkg.coverHeadline || pkg.title,
+              subheadline: pkg.coverSubheadline || pkg.hook,
+              badgeText: seriesBadge || "REEL GUIDE",
+              accentColor: "#F43F5E",
+              backgroundColor: "#0F172A",
+            };
+
+      const charIdsToSave =
+        pkg.seriesContext?.characterIds || body.characterIds || [];
 
       getDb()
         .prepare(
@@ -56,8 +78,9 @@ export async function POST(req: NextRequest) {
             id, account_id, title, topic, niche_angle, hook, script, scenes_json,
             caption, hashtags_json, seo_keywords_json, audio_recommendation_json,
             cover_config_json, editor_config_json, source_clips_json,
+            series_id, part_number, character_ids_json, previous_part_summary,
             status, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scripted', ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'scripted', ?, ?)`
         )
         .run(
           projectId,
@@ -75,6 +98,10 @@ export async function POST(req: NextRequest) {
           JSON.stringify(coverConfig),
           JSON.stringify({ ...DEFAULT_EDITOR_CONFIG, visualStyle }),
           JSON.stringify([]),
+          pkg.seriesContext?.seriesId || null,
+          pkg.seriesContext?.partNumber || null,
+          JSON.stringify(charIdsToSave),
+          pkg.seriesContext?.previousPartSummary || null,
           now,
           now
         );

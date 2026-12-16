@@ -20,6 +20,16 @@ import { DATA_DIR, resolveSafeMediaPath } from "./storage";
 import { generateAssSubtitles } from "./subtitles";
 import { expandAcronymsForSpeech, generateVoiceover } from "./tts";
 import { getRecentLearningMemory } from "./learning-loop";
+import { runMediaCleanup, scanMediaStorage } from "./media-retention";
+import {
+  createCharacterPersona,
+  createContentSeries,
+  deleteCharacterPersona,
+  deleteContentSeries,
+  getSeriesContextForGeneration,
+  lockCartoonBeatCharacters,
+} from "./series-manager";
+import { MEDIA_DIRS, ensureDataDirs, toRelativeDataPath } from "./storage";
 import { DEFAULT_EDITOR_CONFIG, renderReelProject } from "./video-pipeline";
 
 test("AES-256-GCM encryption round-trip and masking", () => {
@@ -80,6 +90,123 @@ test("Best posting times returns insufficientData honestly when < 3 posts, and c
 
   db.prepare("DELETE FROM ig_media WHERE account_id = ?").run(accId);
   db.prepare("DELETE FROM ig_accounts WHERE id = ?").run(accId);
+});
+
+test("Media Retention Manager protects active drafts while cleaning expired temp files", () => {
+  ensureDataDirs();
+  const db = getDb();
+  const projId = `test-ret-${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+
+  // Create a protected render file referenced by a draft project
+  const protectedAbs = path.join(MEDIA_DIRS.temp, `protected-${projId}.txt`);
+  const expiredAbs = path.join(MEDIA_DIRS.temp, `expired-${projId}.txt`);
+  fs.writeFileSync(protectedAbs, "keep-me", "utf8");
+  fs.writeFileSync(expiredAbs, "delete-me", "utf8");
+
+  // Backdate both files by 48 hours
+  const oldTime = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  fs.utimesSync(protectedAbs, oldTime, oldTime);
+  fs.utimesSync(expiredAbs, oldTime, oldTime);
+
+  db.prepare(
+    `INSERT INTO reel_projects (
+      id, title, rendered_video_path, status, created_at, updated_at
+    ) VALUES (?, ?, ?, 'draft', ?, ?)`
+  ).run(projId, "Protected Draft", toRelativeDataPath(protectedAbs), now, now);
+
+  const dry = runMediaCleanup({
+    mode: "safe_temp_orphans",
+    dryRun: true,
+    policyOverride: { tempMaxAgeHours: 24, orphanGraceHours: 6 },
+  });
+  assert.ok(dry.deletedPaths.includes(toRelativeDataPath(expiredAbs)));
+  assert.ok(!dry.deletedPaths.includes(toRelativeDataPath(protectedAbs)));
+  assert.ok(fs.existsSync(expiredAbs));
+
+  const real = runMediaCleanup({
+    mode: "safe_temp_orphans",
+    dryRun: false,
+    policyOverride: { tempMaxAgeHours: 24, orphanGraceHours: 6 },
+  });
+  assert.ok(real.deletedPaths.includes(toRelativeDataPath(expiredAbs)));
+  assert.ok(!fs.existsSync(expiredAbs));
+  assert.ok(fs.existsSync(protectedAbs));
+
+  const audit = scanMediaStorage();
+  assert.ok(audit.totalFiles >= 1);
+
+  db.prepare("DELETE FROM reel_projects WHERE id = ?").run(projId);
+  if (fs.existsSync(protectedAbs)) fs.unlinkSync(protectedAbs);
+});
+
+test("Series Mode tracks part numbers and locks character visual appearance", () => {
+  const db = getDb();
+  const persona = createCharacterPersona({
+    name: "Test Raju",
+    role_description: "Comic lead",
+    visual_appearance: {
+      skinTone: "#A66B49",
+      shirtColor: "#123456",
+      pantsColor: "#654321",
+      shirtPattern: "hoodie",
+      headwear: "yellow_cap",
+    },
+    voice_engine: "edge_tts",
+    voice_id: "hi-IN-MadhurNeural",
+  });
+
+  const series = createContentSeries({
+    title: "Test Series",
+    premise: "Part-wise comedy",
+    default_character_ids: [persona.id],
+    narrator_voice_engine: "edge_tts",
+    narrator_voice_id: "hi-IN-MadhurNeural",
+    tag_prefix: "PART",
+  });
+
+  const projId = `test-ser-${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO reel_projects (
+      id, title, hook, scenes_json, series_id, part_number, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 1, 'draft', ?, ?)`
+  ).run(
+    projId,
+    "Part 1 Title",
+    "Part 1 Hook",
+    JSON.stringify([{ id: "s1", durationSec: 3, narration: "Cliffhanger ending!", onScreenText: "WAIT", visualPrompt: "p" }]),
+    series.id,
+    now,
+    now
+  );
+
+  const ctx = getSeriesContextForGeneration(series.id);
+  assert.ok(ctx);
+  assert.equal(ctx.partNumber, 2);
+  assert.equal(ctx.previousParts.length, 1);
+  assert.equal(ctx.previousParts[0].endingLine, "Cliffhanger ending!");
+
+  const locked = lockCartoonBeatCharacters(
+    {
+      environment: "sunset_street",
+      characters: [
+        {
+          id: persona.id,
+          shirtColor: "#FFFFFF", // LLM drift
+          headwear: "red_cap", // LLM drift
+        },
+      ],
+    },
+    ctx.characters
+  );
+
+  assert.equal(locked.characters[0].shirtColor, "#123456");
+  assert.equal(locked.characters[0].headwear, "yellow_cap");
+
+  db.prepare("DELETE FROM reel_projects WHERE id = ?").run(projId);
+  deleteContentSeries(series.id);
+  deleteCharacterPersona(persona.id);
 });
 
 test("Hashtag quota enforces 30 unique tags per 7 days", () => {
@@ -452,4 +579,121 @@ test("Smart scheduler picks best upcoming IST slot starting TODAY and avoids col
 
   db.prepare("DELETE FROM ig_media WHERE account_id = ?").run(accId);
   db.prepare("DELETE FROM ig_accounts WHERE id = ?").run(accId);
+});
+
+test("Media Retention Manager protects active drafts while cleaning expired temp files", () => {
+  ensureDataDirs();
+  const db = getDb();
+  const projId = `test-ret-${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+
+  // Create a protected render file referenced by a draft project
+  const protectedAbs = path.join(MEDIA_DIRS.temp, `protected-${projId}.txt`);
+  const expiredAbs = path.join(MEDIA_DIRS.temp, `expired-${projId}.txt`);
+  fs.writeFileSync(protectedAbs, "keep-me", "utf8");
+  fs.writeFileSync(expiredAbs, "delete-me", "utf8");
+
+  // Backdate both files by 48 hours
+  const oldTime = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  fs.utimesSync(protectedAbs, oldTime, oldTime);
+  fs.utimesSync(expiredAbs, oldTime, oldTime);
+
+  db.prepare(
+    `INSERT INTO reel_projects (
+      id, title, rendered_video_path, status, created_at, updated_at
+    ) VALUES (?, ?, ?, 'draft', ?, ?)`
+  ).run(projId, "Protected Draft", toRelativeDataPath(protectedAbs), now, now);
+
+  const dry = runMediaCleanup({
+    mode: "safe_temp_orphans",
+    dryRun: true,
+    policyOverride: { tempMaxAgeHours: 24, orphanGraceHours: 6 },
+  });
+  assert.ok(dry.deletedPaths.includes(toRelativeDataPath(expiredAbs)));
+  assert.ok(!dry.deletedPaths.includes(toRelativeDataPath(protectedAbs)));
+  assert.ok(fs.existsSync(expiredAbs));
+
+  const real = runMediaCleanup({
+    mode: "safe_temp_orphans",
+    dryRun: false,
+    policyOverride: { tempMaxAgeHours: 24, orphanGraceHours: 6 },
+  });
+  assert.ok(real.deletedPaths.includes(toRelativeDataPath(expiredAbs)));
+  assert.ok(!fs.existsSync(expiredAbs));
+  assert.ok(fs.existsSync(protectedAbs));
+
+  const audit = scanMediaStorage();
+  assert.ok(audit.totalFiles >= 1);
+
+  db.prepare("DELETE FROM reel_projects WHERE id = ?").run(projId);
+  if (fs.existsSync(protectedAbs)) fs.unlinkSync(protectedAbs);
+});
+
+test("Series Mode tracks part numbers and locks character visual appearance", () => {
+  const db = getDb();
+  const persona = createCharacterPersona({
+    name: "Test Raju",
+    role_description: "Comic lead",
+    visual_appearance: {
+      skinTone: "#A66B49",
+      shirtColor: "#123456",
+      pantsColor: "#654321",
+      shirtPattern: "hoodie",
+      headwear: "yellow_cap",
+    },
+    voice_engine: "edge_tts",
+    voice_id: "hi-IN-MadhurNeural",
+  });
+
+  const series = createContentSeries({
+    title: "Test Series",
+    premise: "Part-wise comedy",
+    default_character_ids: [persona.id],
+    narrator_voice_engine: "edge_tts",
+    narrator_voice_id: "hi-IN-MadhurNeural",
+    tag_prefix: "PART",
+  });
+
+  const projId = `test-ser-${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO reel_projects (
+      id, title, hook, scenes_json, series_id, part_number, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, 1, 'draft', ?, ?)`
+  ).run(
+    projId,
+    "Part 1 Title",
+    "Part 1 Hook",
+    JSON.stringify([{ id: "s1", durationSec: 3, narration: "Cliffhanger ending!", onScreenText: "WAIT", visualPrompt: "p" }]),
+    series.id,
+    now,
+    now
+  );
+
+  const ctx = getSeriesContextForGeneration(series.id);
+  assert.ok(ctx);
+  assert.equal(ctx.partNumber, 2);
+  assert.equal(ctx.previousParts.length, 1);
+  assert.equal(ctx.previousParts[0].endingLine, "Cliffhanger ending!");
+
+  const locked = lockCartoonBeatCharacters(
+    {
+      environment: "sunset_street",
+      characters: [
+        {
+          id: persona.id,
+          shirtColor: "#FFFFFF", // LLM drift
+          headwear: "red_cap", // LLM drift
+        },
+      ],
+    },
+    ctx.characters
+  );
+
+  assert.equal(locked.characters[0].shirtColor, "#123456");
+  assert.equal(locked.characters[0].headwear, "yellow_cap");
+
+  db.prepare("DELETE FROM reel_projects WHERE id = ?").run(projId);
+  deleteContentSeries(series.id);
+  deleteCharacterPersona(persona.id);
 });

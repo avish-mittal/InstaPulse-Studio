@@ -2,7 +2,12 @@ import crypto from "node:crypto";
 import { getDb, getSetting, getVaultSecret, logAudit } from "./db";
 import { computeBestPostingTimes, getActiveAccount } from "./instagram-api";
 import { fetchLiveIndiaTrends } from "./trend-discovery";
-import type { SceneItem, ViralIdea, VisualStyle } from "./types";
+import {
+  getCharacterPersonasByIds,
+  getSeriesContextForGeneration,
+  lockCartoonBeatCharacters,
+} from "./series-manager";
+import type { CharacterPersona, SceneItem, SeriesGenerationContext, ViralIdea, VisualStyle } from "./types";
 
 export interface AiProviderInfo {
   provider: "gemini" | "openai";
@@ -422,6 +427,9 @@ export async function generateFullReelPackage(input: {
   durationSec?: number;
   tone?: string;
   visualStyle?: VisualStyle;
+  seriesId?: string | null;
+  partNumber?: number;
+  characterIds?: string[];
 }): Promise<{
   title: string;
   hook: string;
@@ -441,13 +449,85 @@ export async function generateFullReelPackage(input: {
   coverHeadline: string;
   coverSubheadline: string;
   provider: string;
+  seriesContext?: {
+    seriesId: string;
+    seriesTitle: string;
+    partNumber: number;
+    tagPrefix: string;
+    previousPartSummary: string;
+    characterIds: string[];
+  } | null;
 }> {
   const ctx = input.accountId ? buildAccountContext(input.accountId) : null;
   const targetSec = input.durationSec || 30;
+  const seriesCtx: SeriesGenerationContext | null = input.seriesId
+    ? getSeriesContextForGeneration(input.seriesId, input.partNumber, input.characterIds)
+    : null;
+  const lockedPersonas: CharacterPersona[] = seriesCtx
+    ? seriesCtx.characters
+    : input.characterIds?.length
+    ? getCharacterPersonasByIds(input.characterIds)
+    : [];
+
   const effectiveVisualStyle: VisualStyle =
     input.visualStyle ||
+    seriesCtx?.series.visual_style ||
     (getSetting("default_visual_style", "paper_cartoon_2d") as VisualStyle) ||
     "paper_cartoon_2d";
+
+  const seriesDirectiveText = seriesCtx
+    ? `\n\nSERIES MODE (PART-WISE UPLOAD — STRICT CONTINUITY):
+- Series Title: "${seriesCtx.series.title}"
+- Premise: "${seriesCtx.series.premise || input.topic}"
+- Current Episode: ${seriesCtx.series.tag_prefix} ${seriesCtx.partNumber}${
+        seriesCtx.series.total_parts_planned > 0
+          ? ` of ${seriesCtx.series.total_parts_planned}`
+          : ""
+      }
+- Previous Parts Context: ${
+        seriesCtx.previousParts.length > 0
+          ? JSON.stringify(seriesCtx.previousParts)
+          : "None (this is Part 1 — introduce the characters & end with a subtle curiosity hook/cliffhanger for Part 2!)"
+      }
+- Put "${seriesCtx.series.tag_prefix} ${seriesCtx.partNumber}" in Scene 1's \`seriesTag\` and mention Part ${seriesCtx.partNumber} naturally in the caption!`
+    : "";
+
+  const characterDirectiveText =
+    lockedPersonas.length > 0
+      ? `\n\nLOCKED RECURRING CHARACTERS (DO NOT CHANGE APPEARANCE):
+${lockedPersonas
+  .map(
+    (c, i) =>
+      `- Slot ${i + 1} (${c.id} / "${c.name}"): ${c.role_description}. Exact visual: skinTone="${c.visual_appearance.skinTone}", shirtColor="${c.visual_appearance.shirtColor}", pantsColor="${c.visual_appearance.pantsColor}", shirtPattern="${c.visual_appearance.shirtPattern}", headwear="${c.visual_appearance.headwear}", prop="${c.visual_appearance.defaultProp || "none"}". Visual prompt prefix: "${c.visual_appearance.visualPromptPrefix || c.name}"`
+  )
+  .join("\n")}
+Always reuse these exact character \`id\`s and \`label\`s in \`cartoonBeat.characters\` (and include their visualPromptPrefix in \`visualPrompt\`) so every scene and every part looks 100% consistent.`
+      : "";
+
+  const applyPostLock = (scenes: SceneItem[]): SceneItem[] => {
+    return (scenes || []).map((sc, idx) => {
+      let next = { ...sc };
+      if (idx === 0 && seriesCtx && !next.seriesTag) {
+        next.seriesTag = `${seriesCtx.series.tag_prefix} ${seriesCtx.partNumber}`;
+      }
+      if (next.cartoonBeat && lockedPersonas.length > 0) {
+        next.cartoonBeat = lockCartoonBeatCharacters(next.cartoonBeat, lockedPersonas);
+      }
+      return next;
+    });
+  };
+
+  const seriesMetaOut = seriesCtx
+    ? {
+        seriesId: seriesCtx.series.id,
+        seriesTitle: seriesCtx.series.title,
+        partNumber: seriesCtx.partNumber,
+        tagPrefix: seriesCtx.series.tag_prefix,
+        previousPartSummary:
+          seriesCtx.previousParts[seriesCtx.previousParts.length - 1]?.endingLine || "",
+        characterIds: lockedPersonas.map((c) => c.id),
+      }
+    : null;
 
   if (effectiveVisualStyle === "paper_cartoon_2d") {
     const paperTargetSec = Math.min(20, Math.max(13, targetSec > 20 ? 16 : targetSec));
@@ -483,7 +563,7 @@ STORYTELLING & STYLE RULES:
    - \`fx\`: array from ["paint_splashes", "question_bubble", "exclamation_bubble", "sparkles", "money_fly", "heart_break", "handprint_choona", "sweat_drops", "anger_veins", "lightbulb", "tears"]
    - \`transitionStyle\`: "cut" (or "torn_paper_left" right when switching to the dramatic twist/night climax!)
    - \`cameraShake\`: true on the final punchline impact if dramatic, else false.
-4. NEVER use generic hustle clichés ("9 to 5", "dropshipping", "rat race") or unverified "viral" hype tags.
+4. NEVER use generic hustle clichés ("9 to 5", "dropshipping", "rat race") or unverified "viral" hype tags.${seriesDirectiveText}${characterDirectiveText}
 
 Return valid JSON matching:
 {
@@ -547,7 +627,7 @@ Return valid JSON matching:
       coverSubheadline: string;
     }>(systemPrompt, userPrompt);
 
-    return { ...data, provider };
+    return { ...data, scenes: applyPostLock(data.scenes), provider, seriesContext: seriesMetaOut };
   }
 
   const visualDirectionRule =
@@ -569,7 +649,7 @@ ${visualDirectionRule}
 4. Include exactly 1 "cream_break" scene whose stampText is strictly "KEY RULE" or "RULE 1" (never "RULE 3"!), and whose onScreenText matches its narration cleanly so screen text and voiceover stay 100% aligned.
 5. NEVER invent personal brand tags like "FOLLOW AVI" in on-screen text.
 6. The FINAL scene MUST have a clear spoken CTA (e.g. "Yeh reel save karo...", "Comment mein apna experience batao aur follow karo!").
-7. NEVER use unsubstantiated hype words like "viral" or "#viral" or "#trendingreels". Double-check exact spelling of every English and Hinglish word (STRESS, ONLY, ABHI — zero typos!). Caption must NOT end with a stray dot line.
+7. NEVER use unsubstantiated hype words like "viral" or "#viral" or "#trendingreels". Double-check exact spelling of every English and Hinglish word (STRESS, ONLY, ABHI — zero typos!). Caption must NOT end with a stray dot line.${seriesDirectiveText}${characterDirectiveText}
 
 Return valid JSON matching:
 {
@@ -639,7 +719,7 @@ Return valid JSON matching:
     coverSubheadline: string;
   }>(systemPrompt, userPrompt);
 
-  return { ...data, provider };
+  return { ...data, scenes: applyPostLock(data.scenes), provider, seriesContext: seriesMetaOut };
 }
 
 export async function optimizeSeoCaption(input: {

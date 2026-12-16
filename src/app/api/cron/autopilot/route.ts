@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAutopilotStatus, runAutopilotCycle } from "@/lib/autopilot";
 import { ensureAccountBootstrappedFromEnv } from "@/lib/instagram-api";
+import { getRetentionPolicy, runMediaCleanup } from "@/lib/media-retention";
 import { runScheduledPublishTick } from "@/lib/scheduler";
 
 export const maxDuration = 300;
@@ -22,12 +23,22 @@ async function handleCron(req: NextRequest) {
   try {
     await ensureAccountBootstrappedFromEnv();
     await runScheduledPublishTick();
+    const retention = getRetentionPolicy();
+    const cleanup = retention.autoCleanupEnabled
+      ? runMediaCleanup({ mode: "safe_temp_orphans" })
+      : null;
     const ap = getAutopilotStatus();
     if (force && !ap.running) {
       const result = await runAutopilotCycle();
-      return NextResponse.json({ ok: true, mode: "forced", result, autopilot: getAutopilotStatus() });
+      return NextResponse.json({
+        ok: true,
+        mode: "forced",
+        result,
+        cleanup,
+        autopilot: getAutopilotStatus(),
+      });
     }
-    return NextResponse.json({ ok: true, mode: "tick", autopilot: ap });
+    return NextResponse.json({ ok: true, mode: "tick", cleanup, autopilot: ap });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : String(err) },

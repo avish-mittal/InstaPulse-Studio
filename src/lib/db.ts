@@ -250,10 +250,43 @@ function initSchema(db: DatabaseSync): void {
   };
   addColumnIfMissing("reel_projects", "quality_score INTEGER DEFAULT 0");
   addColumnIfMissing("reel_projects", "quality_report_json TEXT");
+  addColumnIfMissing("reel_projects", "series_id TEXT");
+  addColumnIfMissing("reel_projects", "part_number INTEGER");
+  addColumnIfMissing("reel_projects", "character_ids_json TEXT");
+  addColumnIfMissing("reel_projects", "previous_part_summary TEXT");
   addColumnIfMissing("calendar_items", "quality_score INTEGER DEFAULT 0");
   addColumnIfMissing("calendar_items", "quality_report_json TEXT");
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS character_personas (
+      id TEXT PRIMARY KEY,
+      account_id TEXT,
+      name TEXT NOT NULL,
+      role_description TEXT,
+      visual_appearance_json TEXT NOT NULL,
+      voice_engine TEXT DEFAULT 'auto',
+      voice_id TEXT,
+      voice_style_notes TEXT,
+      is_default INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS content_series (
+      id TEXT PRIMARY KEY,
+      account_id TEXT,
+      title TEXT NOT NULL,
+      premise TEXT,
+      visual_style TEXT DEFAULT 'paper_cartoon_2d',
+      default_character_ids_json TEXT,
+      narrator_voice_engine TEXT DEFAULT 'auto',
+      narrator_voice_id TEXT,
+      tag_prefix TEXT DEFAULT 'PART',
+      total_parts_planned INTEGER DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS reel_learnings (
       id TEXT PRIMARY KEY,
       account_id TEXT NOT NULL,
@@ -331,6 +364,10 @@ function seedDefaults(db: DatabaseSync): void {
     preferred_ai_provider: "auto",
     preferred_tts_provider: "auto",
     default_visual_style: "paper_cartoon_2d",
+    media_auto_cleanup_enabled: "true",
+    media_temp_max_age_hours: "24",
+    media_orphan_grace_hours: "6",
+    media_published_retention_days: "30",
     app_base_url: defaultAppUrl,
     public_media_base_url: defaultPublicMedia,
   };

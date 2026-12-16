@@ -6,9 +6,11 @@ import { PillBadge, StatusAlert, ToggleSwitch } from "@/components/ui";
 import {
   CheckCircle2,
   ExternalLink,
+  HardDrive,
   KeyRound,
   Link2,
   Lock,
+  RefreshCw,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
@@ -41,10 +43,39 @@ export default function SettingsPage() {
     preferred_ai_provider: "auto",
     preferred_tts_provider: "auto",
     default_visual_style: "paper_cartoon_2d",
+    media_auto_cleanup_enabled: "true",
+    media_temp_max_age_hours: "24",
+    media_orphan_grace_hours: "6",
+    media_published_retention_days: "30",
     app_base_url: "https://instapulse-studio-production.up.railway.app",
   });
 
-  const [activeTab, setActiveTab] = useState<"instagram" | "vault" | "policy">("instagram");
+  const [activeTab, setActiveTab] = useState<"instagram" | "vault" | "policy" | "storage">("instagram");
+  const [storageReport, setStorageReport] = useState<{
+    totalFiles: number;
+    totalBytes: number;
+    protectedFiles: number;
+    reclaimableSafeFiles: number;
+    reclaimableSafeBytes: number;
+    reclaimablePublishedFiles: number;
+    reclaimablePublishedBytes: number;
+    folders: Array<{
+      folder: string;
+      files: number;
+      bytes: number;
+      reclaimableTempFiles: number;
+      reclaimableTempBytes: number;
+      reclaimableOrphanFiles: number;
+      reclaimableOrphanBytes: number;
+      reclaimablePublishedFiles: number;
+      reclaimablePublishedBytes: number;
+    }>;
+  } | null>(null);
+  const [dryRunPreview, setDryRunPreview] = useState<{
+    deletedFiles: number;
+    freedBytes: number;
+    deletedPaths: string[];
+  } | null>(null);
   const [directToken, setDirectToken] = useState("");
   const [directIgUserId, setDirectIgUserId] = useState("");
   const [directAuthMode, setDirectAuthMode] = useState<"facebook_graph" | "instagram_login">(
@@ -66,11 +97,20 @@ export default function SettingsPage() {
   const [envBootstrapError, setEnvBootstrapError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const loadStorage = async () => {
+    const res = await fetch("/api/storage", { cache: "no-store" });
+    if (res.ok) {
+      const json = await res.json();
+      setStorageReport(json.report || null);
+    }
+  };
+
   const loadAll = async () => {
-    const [sRes, dRes, hRes] = await Promise.all([
+    const [sRes, dRes, hRes, stRes] = await Promise.all([
       fetch("/api/settings", { cache: "no-store" }),
       fetch("/api/dashboard", { cache: "no-store" }),
       fetch("/api/health", { cache: "no-store" }),
+      fetch("/api/storage", { cache: "no-store" }),
     ]);
     if (sRes.ok) {
       const sData = await sRes.json();
@@ -90,6 +130,10 @@ export default function SettingsPage() {
       setIsVercelHost(Boolean(hData.isVercel));
       setHasIgEnv(Boolean(hData.hasIgEnv));
       setEnvBootstrapError(hData.envBootstrapError || null);
+    }
+    if (stRes.ok) {
+      const stData = await stRes.json();
+      setStorageReport(stData.report || null);
     }
   };
 
@@ -275,6 +319,7 @@ export default function SettingsPage() {
               { id: "instagram", label: "Instagram Auth" },
               { id: "vault", label: "AI & Media Keys" },
               { id: "policy", label: "Policy & Defaults" },
+              { id: "storage", label: "Storage & Retention" },
             ] as const
           ).map((tab) => (
             <button
@@ -677,6 +722,279 @@ export default function SettingsPage() {
             Save Policy & Defaults
           </button>
         </form>
+      )}
+
+      {activeTab === "storage" && (
+        <div className="max-w-3xl space-y-5">
+          <div className="studio-card space-y-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <HardDrive className="h-4 w-4 text-rose-400" />
+                <div>
+                  <h2 className="text-sm font-semibold text-white">
+                    Disk Auto-Cleanup & Media Retention Manager
+                  </h2>
+                  <p className="text-[11px] text-zinc-400">
+                    Active drafts, scheduled reels, and audio library tracks are always protected.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadStorage()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/[0.08]"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Rescan Disk
+              </button>
+            </div>
+
+            {storageReport && (
+              <>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-zinc-500">Total Used</div>
+                    <div className="mt-1 text-base font-bold text-white">
+                      {(storageReport.totalBytes / (1024 * 1024)).toFixed(1)} MB
+                    </div>
+                    <div className="text-[11px] text-zinc-400">{storageReport.totalFiles} files</div>
+                  </div>
+                  <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-emerald-300">Protected</div>
+                    <div className="mt-1 text-base font-bold text-white">
+                      {storageReport.protectedFiles} files
+                    </div>
+                    <div className="text-[11px] text-zinc-400">Drafts & Scheduled</div>
+                  </div>
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.04] p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-amber-300">Safe Reclaimable</div>
+                    <div className="mt-1 text-base font-bold text-white">
+                      {(storageReport.reclaimableSafeBytes / (1024 * 1024)).toFixed(1)} MB
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      {storageReport.reclaimableSafeFiles} temp/orphan files
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-rose-500/20 bg-rose-500/[0.04] p-3">
+                    <div className="text-[10px] uppercase tracking-wider text-rose-300">Old Published</div>
+                    <div className="mt-1 text-base font-bold text-white">
+                      {(storageReport.reclaimablePublishedBytes / (1024 * 1024)).toFixed(1)} MB
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      {storageReport.reclaimablePublishedFiles} archive files
+                    </div>
+                  </div>
+                </div>
+
+                <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] bg-black/20">
+                  {storageReport.folders.map((f) => (
+                    <div key={f.folder} className="flex items-center justify-between px-4 py-2.5 text-xs">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-zinc-200">data/{f.folder}</span>
+                        <span className="text-[11px] text-zinc-500">({f.files} files)</span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {f.reclaimableTempFiles + f.reclaimableOrphanFiles > 0 && (
+                          <PillBadge tone="warning">
+                            {f.reclaimableTempFiles + f.reclaimableOrphanFiles} cleanable
+                          </PillBadge>
+                        )}
+                        <span className="font-semibold text-zinc-200">
+                          {(f.bytes / (1024 * 1024)).toFixed(2)} MB
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const res = await fetch("/api/storage/cleanup", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ mode: "safe_temp_orphans", dryRun: true }),
+                    });
+                    const json = await res.json();
+                    if (res.ok) {
+                      setDryRunPreview(json.result);
+                      setStorageReport(json.report);
+                    }
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-lg border border-white/[0.12] bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.08]"
+              >
+                Preview Cleanup (Dry Run)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const res = await fetch("/api/storage/cleanup", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ mode: "safe_temp_orphans", dryRun: false }),
+                    });
+                    const json = await res.json();
+                    if (res.ok) {
+                      setDryRunPreview(null);
+                      setStorageReport(json.report);
+                      setBanner({
+                        type: "ok",
+                        text: `Cleaned ${json.result.deletedFiles} temp/orphan files (${(
+                          json.result.freedBytes /
+                          (1024 * 1024)
+                        ).toFixed(2)} MB freed).`,
+                      });
+                    }
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Clean Safe Files Now
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const res = await fetch("/api/storage/cleanup", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ mode: "include_published", dryRun: false }),
+                    });
+                    const json = await res.json();
+                    if (res.ok) {
+                      setDryRunPreview(null);
+                      setStorageReport(json.report);
+                      setBanner({
+                        type: "ok",
+                        text: `Cleaned ${json.result.deletedFiles} files including old published archives (${(
+                          json.result.freedBytes /
+                          (1024 * 1024)
+                        ).toFixed(2)} MB freed).`,
+                      });
+                    }
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
+              >
+                Clean Safe + Old Published
+              </button>
+            </div>
+
+            {dryRunPreview && (
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.05] p-3 text-xs text-amber-200">
+                <div className="font-semibold">
+                  Dry Run Preview: {dryRunPreview.deletedFiles} files (
+                  {(dryRunPreview.freedBytes / (1024 * 1024)).toFixed(2)} MB) would be deleted safely.
+                </div>
+                {dryRunPreview.deletedPaths.length > 0 && (
+                  <div className="mt-1 max-h-28 overflow-y-auto font-mono text-[11px] text-zinc-300">
+                    {dryRunPreview.deletedPaths.slice(0, 15).map((p) => (
+                      <div key={p}>{p}</div>
+                    ))}
+                    {dryRunPreview.deletedPaths.length > 15 && (
+                      <div>...and {dryRunPreview.deletedPaths.length - 15} more</div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <form onSubmit={handleSaveVault} className="studio-card space-y-4 p-5">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              Retention Policy Settings
+            </h3>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5">
+              <div>
+                <div className="text-xs font-medium text-white">Auto-Cleanup on Autopilot Cron</div>
+                <div className="text-[11px] text-zinc-500">
+                  Automatically cleans expired temp & orphaned files without touching drafts or scheduled reels.
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={settings.media_auto_cleanup_enabled === "true"}
+                onChange={(checked) =>
+                  setSettings((s) => ({
+                    ...s,
+                    media_auto_cleanup_enabled: checked ? "true" : "false",
+                  }))
+                }
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  Temp Max Age (hours)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={settings.media_temp_max_age_hours}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, media_temp_max_age_hours: e.target.value }))
+                  }
+                  className="studio-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  Orphan Grace Period (hours)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={settings.media_orphan_grace_hours}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, media_orphan_grace_hours: e.target.value }))
+                  }
+                  className="studio-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                  Published Archive Retention (days, 0 = keep)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={settings.media_published_retention_days}
+                  onChange={(e) =>
+                    setSettings((s) => ({ ...s, media_published_retention_days: e.target.value }))
+                  }
+                  className="studio-input w-full px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-rose-500 px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-rose-600 disabled:opacity-50"
+            >
+              Save Retention Policy
+            </button>
+          </form>
+        </div>
       )}
     </AppShell>
   );

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDb, logAudit } from "@/lib/db";
+import { getCharacterPersonasByIds, getContentSeries } from "@/lib/series-manager";
 import { generateVoiceover } from "@/lib/tts";
 
 export async function POST(
@@ -10,8 +11,18 @@ export async function POST(
     const { id } = await context.params;
     const db = getDb();
     const project = db
-      .prepare("SELECT id, script, scenes_json FROM reel_projects WHERE id = ?")
-      .get(id) as { id: string; script: string | null; scenes_json: string | null } | undefined;
+      .prepare(
+        "SELECT id, script, scenes_json, series_id, character_ids_json FROM reel_projects WHERE id = ?"
+      )
+      .get(id) as
+      | {
+          id: string;
+          script: string | null;
+          scenes_json: string | null;
+          series_id: string | null;
+          character_ids_json: string | null;
+        }
+      | undefined;
     if (!project) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
@@ -30,13 +41,40 @@ export async function POST(
       );
     }
 
+    // Resolve consistent voice from Series narrator or primary Character Persona when not explicitly overridden
+    let resolvedEngine = body.engine;
+    let resolvedVoice = body.voice;
+    if (!resolvedVoice && project.series_id) {
+      const series = getContentSeries(project.series_id);
+      if (series?.narrator_voice_id) {
+        resolvedVoice = series.narrator_voice_id;
+        if (!resolvedEngine || resolvedEngine === "auto") {
+          resolvedEngine = series.narrator_voice_engine;
+        }
+      }
+    }
+    if (!resolvedVoice && project.character_ids_json) {
+      try {
+        const charIds = JSON.parse(project.character_ids_json) as string[];
+        const personas = getCharacterPersonasByIds(charIds);
+        if (personas[0]?.voice_id) {
+          resolvedVoice = personas[0].voice_id;
+          if (!resolvedEngine || resolvedEngine === "auto") {
+            resolvedEngine = personas[0].voice_engine;
+          }
+        }
+      } catch {
+        // ignore malformed character_ids_json
+      }
+    }
+
     const scenes = project.scenes_json ? JSON.parse(project.scenes_json) : undefined;
     const vo = await generateVoiceover({
       projectId: id,
       text,
       scenes,
-      engine: body.engine,
-      voice: body.voice,
+      engine: resolvedEngine,
+      voice: resolvedVoice,
     });
 
     db.prepare(

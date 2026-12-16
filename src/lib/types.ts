@@ -223,7 +223,7 @@ export interface EditorConfig {
 }
 
 export interface CoverConfig {
-  template: "gradient_bold" | "editorial_glass" | "neon_pulse" | "split_frame";
+  template: "paper_cutout" | "gradient_bold" | "editorial_glass" | "neon_pulse" | "split_frame";
   headline: string;
   subheadline: string;
   badgeText: string;
@@ -280,4 +280,60 @@ export interface ViralIdea {
   whyItWorks: string;
   targetEmotion: string;
   estimatedRetentionDriver: string;
+}
+
+export interface CharacterVisualAppearance {
+  skinTone: string;
+  shirtColor: string;
+  pantsColor: string;
+  shirtPattern: "plain" | "paint_splatters" | "tie" | "apron" | "hoodie";
+  headwear: CartoonHairHeadwear;
+  defaultProp?: CartoonProp;
+  scale?: number;
+  visualPromptPrefix?: string;
+}
+
+export interface CharacterPersona {
+  id: string;
+  account_id: string | null;
+  name: string;
+  role_description: string;
+  visual_appearance: CharacterVisualAppearance;
+  voice_engine: "auto" | "edge_tts" | "gemini" | "elevenlabs" | "openai" | "local_sapi";
+  voice_id: string;
+  voice_style_notes: string;
+  is_default: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ContentSeries {
+  id: string;
+  account_id: string | null;
+  title: string;
+  premise: string;
+  visual_style: VisualStyle;
+  default_character_ids: string[];
+  narrator_voice_engine: "auto" | "edge_tts" | "gemini" | "elevenlabs" | "openai" | "local_sapi";
+  narrator_voice_id: string;
+  tag_prefix: string;
+  total_parts_planned: number;
+  parts_count?: number;
+  next_part_number?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SeriesGenerationContext {
+  series: ContentSeries;
+  partNumber: number;
+  previousParts: Array<{
+    projectId: string;
+    partNumber: number;
+    title: string;
+    hook: string;
+    endingLine: string;
+    status: string;
+  }>;
+  characters: CharacterPersona[];
 }
