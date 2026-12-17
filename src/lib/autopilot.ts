@@ -121,15 +121,32 @@ export async function runAutopilotCycle(): Promise<{
 
     const db = getDb();
     const recentProjectRows = db
-      .prepare("SELECT title, topic FROM reel_projects ORDER BY created_at DESC LIMIT 15")
-      .all() as Array<{ title: string; topic: string | null }>;
+      .prepare("SELECT title, topic, hook, cover_config_json FROM reel_projects ORDER BY created_at DESC LIMIT 15")
+      .all() as Array<{
+      title: string;
+      topic: string | null;
+      hook: string | null;
+      cover_config_json: string | null;
+    }>;
     const recentMediaRows = db
-      .prepare("SELECT caption FROM ig_media WHERE account_id = ? ORDER BY timestamp DESC LIMIT 12")
+      .prepare("SELECT caption FROM ig_media WHERE account_id = ? ORDER BY timestamp DESC LIMIT 15")
       .all(account.id) as Array<{ caption: string | null }>;
 
+    const recentCoverHeadlines = recentProjectRows
+      .map((r) => {
+        try {
+          const parsed = r.cover_config_json ? JSON.parse(r.cover_config_json) : null;
+          return parsed?.headline ? String(parsed.headline) : "";
+        } catch {
+          return "";
+        }
+      })
+      .filter(Boolean);
+
     const recentCorpus = [
-      ...recentProjectRows.map((r) => `${r.title} ${r.topic || ""}`),
-      ...recentMediaRows.map((m) => (m.caption || "").slice(0, 120)),
+      ...recentProjectRows.map((r) => `${r.title} ${r.topic || ""} ${r.hook || ""}`),
+      ...recentCoverHeadlines,
+      ...recentMediaRows.map((m) => (m.caption || "").slice(0, 140)),
     ];
 
     const tokenize = (s: string) =>
@@ -235,6 +252,16 @@ export async function runAutopilotCycle(): Promise<{
 
     const projectId = crypto.randomUUID();
     const now = new Date().toISOString();
+    const rawCoverHeadline = (pkg.coverHeadline || pkg.title || "").trim();
+    const coverHeadline = isTopicTooSimilar(rawCoverHeadline, "")
+      ? pkg.title
+          .replace(/[:\-|].*$/, "")
+          .trim()
+          .split(/\s+/)
+          .slice(0, 4)
+          .join(" ")
+      : rawCoverHeadline;
+
     const coverTemplates = ["editorial_glass", "neon_pulse", "gradient_bold", "split_frame"] as const;
     const coverAccents = ["#F43F5E", "#06B6D4", "#F59E0B", "#8B5CF6", "#10B981"];
     const coverBadges = ["TRENDING NOW", "WATCH THIS", "REALITY CHECK", "DON'T MISS", "2026 UPDATE"];
@@ -243,7 +270,7 @@ export async function runAutopilotCycle(): Promise<{
       visualStyle === "paper_cartoon_2d"
         ? {
             template: "paper_cutout" as const,
-            headline: pkg.coverHeadline || pkg.title,
+            headline: coverHeadline,
             subheadline: pkg.coverSubheadline || pkg.hook,
             badgeText: "",
             accentColor: "#C91D1D",
@@ -251,7 +278,7 @@ export async function runAutopilotCycle(): Promise<{
           }
         : {
             template: coverTemplates[styleIdx % coverTemplates.length],
-            headline: pkg.coverHeadline || pkg.title,
+            headline: coverHeadline,
             subheadline: pkg.coverSubheadline || pkg.hook,
             badgeText: coverBadges[styleIdx % coverBadges.length],
             accentColor: coverAccents[styleIdx % coverAccents.length],

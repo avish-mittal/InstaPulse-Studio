@@ -127,8 +127,8 @@ export async function generateReelCover(input: {
       backgroundBuffer = await sharp(imageInputPath)
         .resize(width, height, { fit: "cover" })
         .modulate({
-          brightness: isPaperCutout ? 1.0 : 0.72,
-          saturation: isPaperCutout ? 1.06 : 1.15,
+          brightness: isPaperCutout ? 1.04 : 0.92,
+          saturation: isPaperCutout ? 1.08 : 1.15,
         })
         .toBuffer();
     }
@@ -209,9 +209,9 @@ export async function generateReelCover(input: {
   <defs>
     ${gradientBg}
     <linearGradient id="scrim" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#000000" stop-opacity="0.45" />
-      <stop offset="45%" stop-color="#000000" stop-opacity="0.65" />
-      <stop offset="100%" stop-color="#000000" stop-opacity="0.82" />
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.18" />
+      <stop offset="45%" stop-color="#000000" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.62" />
     </linearGradient>
     <filter id="shadow" x="-10%" y="-10%" width="120%" height="120%">
       <feDropShadow dx="0" dy="8" stdDeviation="16" flood-color="#000000" flood-opacity="0.75"/>

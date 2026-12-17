@@ -128,12 +128,23 @@ export function inferCartoonBeatFromScene(
   const isLast = index === totalScenes - 1;
   const isNearEnd = index >= Math.max(1, totalScenes - 2);
 
-  let env: CartoonEnvironment = "sunset_street";
-  if (/night|raat|moon|choona|dhokha|ex|bewafa|dark|sleep|neend|midnight/.test(text)) {
+  const brightEnvs: CartoonEnvironment[] = [
+    "sunset_street",
+    "chai_tapri",
+    "cafe_date",
+    "construction_day",
+    "classroom_exam",
+    "gym_floor",
+  ];
+  let seed = 0;
+  for (let i = 0; i < text.length; i++) seed = (seed * 31 + text.charCodeAt(i)) >>> 0;
+
+  let env: CartoonEnvironment = brightEnvs[seed % brightEnvs.length];
+  if (isLast && /night|raat|dark|shadow|bewafa/.test(text)) {
     env = "night_dramatic";
-  } else if (/mistri|plaster|brick|deewar|painter|paint|wall|ghar/.test(text)) {
+  } else if (/mistri|plaster|brick|deewar|painter|paint|wall/.test(text)) {
     env = "construction_day";
-  } else if (/office|boss|salary|meeting|laptop|hr|manager|appraisal/.test(text)) {
+  } else if (/office|boss|salary|meeting|hr|manager|appraisal/.test(text)) {
     env = "office_desk";
   } else if (/chai|tapri|dost|tea|sutta|dukandar/.test(text)) {
     env = "chai_tapri";
@@ -143,12 +154,8 @@ export function inferCartoonBeatFromScene(
     env = "classroom_exam";
   } else if (/date|cafe|coffee|girlfriend|crush|bill/.test(text)) {
     env = "cafe_date";
-  } else if (/room|ghar|sofa|bed|phone|scroll|reel|tv/.test(text)) {
+  } else if (/sofa|bed|ghar|bedroom/.test(text)) {
     env = "living_room";
-  } else if (isLast) {
-    env = "night_dramatic";
-  } else if (index % 2 === 0) {
-    env = "construction_day";
   }
 
   let wallAction: CartoonBeat["wallAction"] = "none";
@@ -208,10 +215,13 @@ export function inferCartoonBeatFromScene(
     prop = "dumbbell";
   }
 
+  const shirtPalette = ["#2563EB", "#E11D48", "#0D9488", "#D97706", "#7C3AED", "#5D7B4A"];
+  const pickedShirt = shirtPalette[(seed + index) % shirtPalette.length];
+
   const primaryChar: CartoonCharacterSpec = {
     id: "char-1",
     skinTone: index % 2 === 0 ? "#A66B49" : "#B57853",
-    shirtColor: index % 2 === 0 ? "#5D7B4A" : "#ECEBE4",
+    shirtColor: index % 2 === 0 ? pickedShirt : "#ECEBE4",
     pantsColor: index % 2 === 0 ? "#D8CFC0" : "#2D5F91",
     shirtPattern: prop === "paint_roller" ? "paint_splatters" : "plain",
     headwear,
