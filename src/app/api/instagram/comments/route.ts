@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  autoReplyUnansweredComments,
   type CommentReplyTone,
   generateHumanisticCommentReplies,
 } from "@/lib/ai-manager";
@@ -137,84 +138,15 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.action === "auto_reply_unanswered") {
-      const { comments, warnings } = await fetchRecentMediaComments(account.id, 8);
-      const sentIds = new Set(
-        (
-          db
-            .prepare(
-              "SELECT comment_id FROM comment_replies WHERE account_id = ? AND status = 'sent'"
-            )
-            .all(account.id) as Array<{ comment_id: string }>
-        ).map((r) => r.comment_id)
-      );
-
-      const unanswered = comments
-        .filter((c) => !c.alreadyRepliedByOwner && !sentIds.has(c.id))
-        .slice(0, 10);
-
-      if (unanswered.length === 0) {
-        return NextResponse.json({
-          ok: true,
-          repliedCount: 0,
-          warnings,
-          message: "All recent comments already have replies.",
-        });
-      }
-
-      const generated = await generateHumanisticCommentReplies({
-        comments: unanswered.map((c) => ({
-          commentId: c.id,
-          username: c.username,
-          text: c.text,
-          mediaCaption: c.mediaCaption,
-        })),
-        tone,
-        creatorUsername: account.username,
-      });
-
-      const replyMap = new Map(generated.replies.map((r) => [r.commentId, r.replyText]));
-      let repliedCount = 0;
-      const errors: string[] = [...warnings];
-
-      for (const c of unanswered) {
-        const replyText = replyMap.get(c.id);
-        if (!replyText) continue;
-        const now = new Date().toISOString();
-        try {
-          const { replyId } = await replyToInstagramComment(account.id, c.id, replyText);
-          repliedCount++;
-          db.prepare(
-            `INSERT INTO comment_replies (
-              id, account_id, ig_media_id, comment_id, commenter_username,
-              comment_text, reply_text, tone, status, ig_reply_id, replied_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?)
-            ON CONFLICT(comment_id) DO UPDATE SET
-              reply_text = excluded.reply_text,
-              status = 'sent',
-              ig_reply_id = excluded.ig_reply_id,
-              replied_at = excluded.replied_at`
-          ).run(
-            crypto.randomUUID(),
-            account.id,
-            c.igMediaId,
-            c.id,
-            c.username,
-            c.text,
-            replyText,
-            tone,
-            replyId,
-            now,
-            now
-          );
-        } catch (err) {
-          errors.push(`@${c.username}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-
+      const result = await autoReplyUnansweredComments(account.id, tone, 10);
       return NextResponse.json({
         ok: true,
-        repliedCount,
-        warnings: errors,
+        repliedCount: result.repliedCount,
+        warnings: result.warnings,
+        message:
+          result.repliedCount > 0
+            ? `Auto-replied to ${result.repliedCount} comments.`
+            : "All recent comments already have replies.",
       });
     }
 

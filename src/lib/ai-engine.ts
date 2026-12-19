@@ -340,9 +340,15 @@ export async function generateGrowthStrategy(accountId: string): Promise<{
       : `NICHE MODE ACTIVE:
 - Align ideas closely to the creator's synced niche & audience while keeping topics fresh against 'recentProjectTitles'.`;
 
+  const followerDirective =
+    getSetting("follower_growth_mode", "true") === "true"
+      ? `\nFOLLOWER CONVERSION MODE ACTIVE:
+- Don't just chase empty views — every idea MUST give non-followers a concrete reason to tap Follow (e.g., recurring daily series, "Part 2 tomorrow", insider value they can't miss, or relatable creator personality).`
+      : "";
+
   const systemPrompt = `You are a senior Indian Instagram Reels Strategist & Growth Analyst.
 Strictly analyze ONLY the real Instagram account metrics, media captions, demographics, pastReelLearnings, liveIndiaTrends, and competitor data provided.
-${modeDirective}
+${modeDirective}${followerDirective}
 CRITICAL SELF-IMPROVEMENT RULE: Read 'pastReelLearnings' carefully. STRICTLY AVOID any topic, weak hook pattern, pacing mistake, or CTA listed in 'avoidNextTime', and directly apply 'nextReelDirectives' so every new Reel improves over the last 24h post.
 Never invent past metrics that were not provided. Never label ideas or content as "viral" without real supporting evidence.
 BAN ALL GENERIC CLICHÉS: Do NOT suggest tired hustle clichés like "9 to 5 job", "escape the matrix", "dropshipping", "rat race", or "grind in 2026".

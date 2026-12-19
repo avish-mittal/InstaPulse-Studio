@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import AppShell from "@/components/AppShell";
-import { PillBadge, StatusAlert } from "@/components/ui";
+import { PillBadge, StatusAlert, ToggleSwitch } from "@/components/ui";
 import {
   Bot,
   Clock,
@@ -16,8 +16,10 @@ import {
   Share2,
   Sparkles,
   TrendingUp,
+  Users,
   Video,
   Wand2,
+  Zap,
 } from "lucide-react";
 
 type TabId = "trends" | "playbook" | "comments";
@@ -90,6 +92,21 @@ interface SmartManagerReport {
     onScreenText: string;
     whyPeopleDmShare: string;
   }>;
+  followerGrowthPlan?: {
+    dailyTargetFollows: string;
+    seriesLoopIdea: string;
+    followConversionHooks: string[];
+    profileFunnelChecklist: string[];
+  };
+}
+
+interface AutonomousState {
+  fullyAutonomous: boolean;
+  autopilotEnabled: boolean;
+  autoPublishEnabled: boolean;
+  autoCommentReplyEnabled: boolean;
+  followerGrowthMode: boolean;
+  lastCommentAutoreplyAt: string;
 }
 
 interface LiveTrendItem {
@@ -132,6 +149,10 @@ export default function AiManagerPage() {
   const [bottlenecks, setBottlenecks] = useState<BottleneckSnapshot | null>(null);
   const [report, setReport] = useState<SmartManagerReport | null>(null);
   const [liveTrends, setLiveTrends] = useState<LiveTrendItem[]>([]);
+  const [autonomous, setAutonomous] = useState<AutonomousState | null>(null);
+  const [publicMediaBaseConfigured, setPublicMediaBaseConfigured] = useState(true);
+  const [togglingAutonomous, setTogglingAutonomous] = useState(false);
+  const [runningFullCycle, setRunningFullCycle] = useState(false);
 
   // Comment manager state
   const [commentsLoading, setCommentsLoading] = useState(false);
@@ -159,6 +180,10 @@ export default function AiManagerPage() {
       setBottlenecks(data.bottlenecks || null);
       setReport(data.report || null);
       setLiveTrends(data.liveTrends || []);
+      setAutonomous(data.autonomous || null);
+      if (typeof data.publicMediaBaseConfigured === "boolean") {
+        setPublicMediaBaseConfigured(data.publicMediaBaseConfigured);
+      }
     } catch (err) {
       setStatus({
         type: "err",
@@ -192,6 +217,62 @@ export default function AiManagerPage() {
     void loadManagerData();
     void loadComments();
   }, []);
+
+  const handleToggleAutonomous = async (next: boolean) => {
+    setTogglingAutonomous(true);
+    setStatus(null);
+    try {
+      const res = await fetch("/api/ai/manager", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "toggle_autonomous", enabled: next }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to toggle Autonomous Mode");
+      setAutonomous(data.autonomous);
+      setStatus({
+        type: "ok",
+        message: next
+          ? "100% Autonomous Mode ON! AI ab khud 24h trending reels banayega, best time pe publish karega, aur comments ka humanistic reply dega."
+          : "100% Autonomous Mode paused. Manual approval mode active.",
+      });
+    } catch (err) {
+      setStatus({
+        type: "err",
+        message: err instanceof Error ? err.message : "Failed to toggle Autonomous Mode",
+      });
+    } finally {
+      setTogglingAutonomous(false);
+    }
+  };
+
+  const handleRunFullCycle = async () => {
+    setRunningFullCycle(true);
+    setStatus(null);
+    try {
+      const res = await fetch("/api/ai/manager", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "run_full_cycle" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Full autonomous cycle failed");
+      if (data.report) setReport(data.report);
+      if (data.bottlenecks) setBottlenecks(data.bottlenecks);
+      if (data.autonomous) setAutonomous(data.autonomous);
+      setStatus({
+        type: "ok",
+        message: `Full Cycle Complete! Reel "${data.autopilotResult?.title}" scheduled (QC ${data.autopilotResult?.qualityReport?.overallScore}/100) + ${data.commentResult?.repliedCount || 0} comments replied.`,
+      });
+    } catch (err) {
+      setStatus({
+        type: "err",
+        message: err instanceof Error ? err.message : "Full cycle failed",
+      });
+    } finally {
+      setRunningFullCycle(false);
+    }
+  };
 
   const handleRunAnalysis = async () => {
     setGenerating(true);
@@ -402,6 +483,78 @@ export default function AiManagerPage() {
           message={status.message}
           onDismiss={() => setStatus(null)}
         />
+      )}
+
+      {/* 100% Autonomous Hands-Free Control */}
+      {autonomous && (
+        <div className="mb-6 rounded-2xl border border-emerald-500/25 bg-gradient-to-r from-emerald-500/[0.08] via-zinc-900/70 to-rose-500/[0.06] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30">
+                <Zap className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-sm font-semibold text-white">
+                    100% Autonomous AI Manager (Zero-Touch Mode)
+                  </h2>
+                  <PillBadge tone={autonomous.fullyAutonomous ? "success" : "neutral"}>
+                    {autonomous.fullyAutonomous ? "ACTIVE 24/7" : "PAUSED"}
+                  </PillBadge>
+                </div>
+                <p className="mt-1 text-xs text-zinc-300">
+                  ON karne par AI khud 24h trending + follower-growth Reels banata hai, best IST time pe auto-publish karta hai, aur har 15 min me comments ka humanistic reply deta hai.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-black/30 px-3 py-2">
+                <span className="text-xs font-medium text-zinc-300">Auto-Manage</span>
+                <ToggleSwitch
+                  checked={autonomous.fullyAutonomous}
+                  onChange={handleToggleAutonomous}
+                  disabled={togglingAutonomous}
+                  label="Toggle 100% Autonomous AI Manager"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleRunFullCycle}
+                disabled={runningFullCycle || generating}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:opacity-50"
+              >
+                <Rocket className={`h-3.5 w-3.5 ${runningFullCycle ? "animate-pulse" : ""}`} />
+                {runningFullCycle ? "Running Full Cycle..." : "Run Full Cycle Now"}
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            <PillBadge tone={autonomous.autopilotEnabled ? "success" : "neutral"}>
+              24h Auto-Reel: {autonomous.autopilotEnabled ? "ON" : "OFF"}
+            </PillBadge>
+            <PillBadge tone={autonomous.autoPublishEnabled ? "success" : "neutral"}>
+              Auto-Publish: {autonomous.autoPublishEnabled ? "ON" : "OFF"}
+            </PillBadge>
+            <PillBadge tone={autonomous.autoCommentReplyEnabled ? "success" : "neutral"}>
+              15m Auto-Comments: {autonomous.autoCommentReplyEnabled ? "ON" : "OFF"}
+            </PillBadge>
+            <PillBadge tone={autonomous.followerGrowthMode ? "success" : "neutral"}>
+              Follower Growth Mode: {autonomous.followerGrowthMode ? "ON" : "OFF"}
+            </PillBadge>
+          </div>
+
+          {autonomous.fullyAutonomous && !publicMediaBaseConfigured && (
+            <div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3.5 py-2 text-xs text-amber-200">
+              Note: Auto-Publish ke liye{" "}
+              <Link href="/settings" className="font-semibold underline">
+                Connections
+              </Link>{" "}
+              me apna Public HTTPS Media Base URL set karo (taaki Instagram rendered MP4 fetch kar sake).
+            </div>
+          )}
+        </div>
       )}
 
       {/* Account Bottleneck Strip */}
@@ -763,6 +916,63 @@ export default function AiManagerPage() {
                   </div>
                 </div>
               </div>
+
+              {/* Follower Growth Engine */}
+              {report.followerGrowthPlan && (
+                <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.04] p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-emerald-300">
+                      <Users className="h-4 w-4" />
+                      <h3 className="text-sm font-semibold">
+                        Follower Growth Engine (Views → Followers)
+                      </h3>
+                    </div>
+                    <PillBadge tone="success">
+                      {report.followerGrowthPlan.dailyTargetFollows}
+                    </PillBadge>
+                  </div>
+
+                  <div className="mt-3 rounded-xl bg-black/25 p-3 text-xs">
+                    <div className="font-semibold text-white">Recurring Series Loop</div>
+                    <p className="mt-1 text-zinc-300">
+                      {report.followerGrowthPlan.seriesLoopIdea}
+                    </p>
+                  </div>
+
+                  <div className="mt-3 grid gap-4 lg:grid-cols-2">
+                    <div className="rounded-xl bg-black/25 p-3.5 text-xs">
+                      <div className="font-semibold text-emerald-300">
+                        Follow-Conversion Hooks (Use in Caption / End)
+                      </div>
+                      <ul className="mt-2 space-y-1.5 text-zinc-300">
+                        {report.followerGrowthPlan.followConversionHooks.map((h, i) => (
+                          <li key={i} className="flex items-start justify-between gap-2">
+                            <span>• {h}</span>
+                            <button
+                              type="button"
+                              onClick={() => copyText(h)}
+                              className="shrink-0 text-[11px] text-zinc-400 hover:text-white"
+                            >
+                              <Copy className="h-3 w-3" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="rounded-xl bg-black/25 p-3.5 text-xs">
+                      <div className="font-semibold text-amber-300">
+                        Profile Funnel Checklist (Bio + Pinned Reels)
+                      </div>
+                      <ul className="mt-2 space-y-1.5 text-zinc-300">
+                        {report.followerGrowthPlan.profileFunnelChecklist.map((item, i) => (
+                          <li key={i}>• {item}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Reel Kaise Blow Up Kregi */}
               <div className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-5">

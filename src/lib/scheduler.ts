@@ -1,3 +1,8 @@
+import {
+  autoReplyUnansweredComments,
+  generateSmartAccountManagerReport,
+  getLatestSmartManagerReport,
+} from "./ai-manager";
 import { getAutopilotStatus, runAutopilotCycle } from "./autopilot";
 import { getDb, getSetting, logAudit } from "./db";
 import {
@@ -107,6 +112,27 @@ export async function runScheduledPublishTick(): Promise<void> {
 
         if ((ap.autoPublish || queuedCount < ap.targetQueue) && intervalDue) {
           await runAutopilotCycle().catch(() => {});
+        }
+      }
+
+      // 4. Autonomous Humanistic Comment Auto-Responder (every 15 mins when enabled)
+      const autoCommentReply = getSetting("auto_comment_reply_enabled", "false") === "true";
+      if (autoCommentReply) {
+        const lastReplyAt = getSetting("last_comment_autoreply_at", "");
+        const lastReplyMs = lastReplyAt ? new Date(lastReplyAt).getTime() : 0;
+        if (now - lastReplyMs >= 15 * 60 * 1000) {
+          await autoReplyUnansweredComments(activeAccount.id).catch(() => {});
+        }
+      }
+
+      // 5. Refresh 24h Breakout Niche Radar once every 24h when Auto-Pilot is active
+      if (ap.enabled) {
+        const latestReport = getLatestSmartManagerReport(activeAccount.id);
+        const reportAgeMs = latestReport?.createdAt
+          ? now - new Date(latestReport.createdAt).getTime()
+          : Infinity;
+        if (reportAgeMs >= 24 * 3600 * 1000) {
+          await generateSmartAccountManagerReport(activeAccount.id).catch(() => {});
         }
       }
     }

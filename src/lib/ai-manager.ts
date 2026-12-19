@@ -1,7 +1,11 @@
 import crypto from "node:crypto";
 import { buildAccountContext, callJsonLlm } from "./ai-engine";
-import { getDb, logAudit } from "./db";
-import { computeBestPostingTimes } from "./instagram-api";
+import { getDb, getSetting, logAudit, setSetting } from "./db";
+import {
+  computeBestPostingTimes,
+  fetchRecentMediaComments,
+  replyToInstagramComment,
+} from "./instagram-api";
 import { fetchLiveIndiaTrends } from "./trend-discovery";
 
 export type CommentReplyTone =
@@ -61,6 +65,12 @@ export interface SmartManagerReport {
     onScreenText: string;
     whyPeopleDmShare: string;
   }>;
+  followerGrowthPlan?: {
+    dailyTargetFollows: string;
+    seriesLoopIdea: string;
+    followConversionHooks: string[];
+    profileFunnelChecklist: string[];
+  };
 }
 
 export interface AccountBottleneckSnapshot {
@@ -219,7 +229,13 @@ STRICT RULES:
   ],
   "shareTriggers": [
     { "angle": "string", "onScreenText": "string (Hinglish)", "whyPeopleDmShare": "string (Hinglish)" }
-  ]
+  ],
+  "followerGrowthPlan": {
+    "dailyTargetFollows": "string (realistic target e.g. '+30 to +80 followers/day')",
+    "seriesLoopIdea": "string (Hinglish recurring series idea that forces viewers to follow for Part 2)",
+    "followConversionHooks": ["string (Hinglish end-hook CTA for Follow)", "string", "string"],
+    "profileFunnelChecklist": ["string (bio/pinned reel/highlight tip in Hinglish)", "string", "string"]
+  }
 }`;
 
   const { data, provider } = await callJsonLlm<
@@ -333,4 +349,149 @@ CRITICAL HUMANISTIC RULES:
     replies: Array.isArray(data.replies) ? data.replies : [],
     provider,
   };
+}
+
+export interface AutonomousManagerState {
+  fullyAutonomous: boolean;
+  autopilotEnabled: boolean;
+  autoPublishEnabled: boolean;
+  autoCommentReplyEnabled: boolean;
+  followerGrowthMode: boolean;
+  commentReplyTone: CommentReplyTone;
+  lastCommentAutoreplyAt: string;
+}
+
+export function getAutonomousManagerState(): AutonomousManagerState {
+  const autopilotEnabled = getSetting("autopilot_enabled", "false") === "true";
+  const autoPublishEnabled =
+    getSetting("autopilot_auto_publish", "false") === "true" ||
+    getSetting("auto_publish_approved", "false") === "true";
+  const autoCommentReplyEnabled = getSetting("auto_comment_reply_enabled", "false") === "true";
+  const followerGrowthMode = getSetting("follower_growth_mode", "true") === "true";
+
+  return {
+    fullyAutonomous: autopilotEnabled && autoPublishEnabled && autoCommentReplyEnabled,
+    autopilotEnabled,
+    autoPublishEnabled,
+    autoCommentReplyEnabled,
+    followerGrowthMode,
+    commentReplyTone: getSetting("comment_reply_tone", "chill_hinglish") as CommentReplyTone,
+    lastCommentAutoreplyAt: getSetting("last_comment_autoreply_at", ""),
+  };
+}
+
+/**
+ * Enables or disables 100% hands-free autonomous Instagram management.
+ */
+export function setAutonomousManagerMode(enabled: boolean): AutonomousManagerState {
+  const val = enabled ? "true" : "false";
+  setSetting("autopilot_enabled", val);
+  setSetting("autopilot_auto_publish", val);
+  setSetting("auto_publish_approved", val);
+  setSetting("auto_comment_reply_enabled", val);
+  if (enabled) {
+    setSetting("autopilot_content_mode", "trending_all");
+    setSetting("follower_growth_mode", "true");
+  }
+  logAudit("autonomous_manager_toggled", "autopilot", null, { enabled });
+  return getAutonomousManagerState();
+}
+
+/**
+ * Automatically fetches unanswered comments on recent Reels and posts humanistic replies.
+ * Deduplicates against `comment_replies` so the same comment is never replied to twice.
+ */
+export async function autoReplyUnansweredComments(
+  accountId: string,
+  toneOverride?: CommentReplyTone,
+  maxPerRun = 10
+): Promise<{ repliedCount: number; warnings: string[]; checkedCount: number }> {
+  const db = getDb();
+  const account = db
+    .prepare("SELECT username FROM ig_accounts WHERE id = ?")
+    .get(accountId) as { username: string } | undefined;
+
+  const tone: CommentReplyTone =
+    toneOverride ||
+    (getSetting("comment_reply_tone", "chill_hinglish") as CommentReplyTone);
+
+  const { comments, warnings } = await fetchRecentMediaComments(accountId, 8);
+  const sentIds = new Set(
+    (
+      db
+        .prepare(
+          "SELECT comment_id FROM comment_replies WHERE account_id = ? AND status = 'sent'"
+        )
+        .all(accountId) as Array<{ comment_id: string }>
+    ).map((r) => r.comment_id)
+  );
+
+  const unanswered = comments
+    .filter((c) => !c.alreadyRepliedByOwner && !sentIds.has(c.id))
+    .slice(0, maxPerRun);
+
+  setSetting("last_comment_autoreply_at", new Date().toISOString());
+
+  if (unanswered.length === 0) {
+    return { repliedCount: 0, warnings, checkedCount: comments.length };
+  }
+
+  const generated = await generateHumanisticCommentReplies({
+    comments: unanswered.map((c) => ({
+      commentId: c.id,
+      username: c.username,
+      text: c.text,
+      mediaCaption: c.mediaCaption,
+    })),
+    tone,
+    creatorUsername: account?.username,
+  });
+
+  const replyMap = new Map(generated.replies.map((r) => [r.commentId, r.replyText]));
+  let repliedCount = 0;
+  const errors = [...warnings];
+
+  for (const c of unanswered) {
+    const replyText = replyMap.get(c.id);
+    if (!replyText) continue;
+    const now = new Date().toISOString();
+    try {
+      const { replyId } = await replyToInstagramComment(accountId, c.id, replyText);
+      repliedCount++;
+      db.prepare(
+        `INSERT INTO comment_replies (
+          id, account_id, ig_media_id, comment_id, commenter_username,
+          comment_text, reply_text, tone, status, ig_reply_id, replied_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sent', ?, ?, ?)
+        ON CONFLICT(comment_id) DO UPDATE SET
+          reply_text = excluded.reply_text,
+          status = 'sent',
+          ig_reply_id = excluded.ig_reply_id,
+          replied_at = excluded.replied_at`
+      ).run(
+        crypto.randomUUID(),
+        accountId,
+        c.igMediaId,
+        c.id,
+        c.username,
+        c.text,
+        replyText,
+        tone,
+        replyId,
+        now,
+        now
+      );
+    } catch (err) {
+      errors.push(`@${c.username}: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  if (repliedCount > 0) {
+    logAudit("auto_comment_reply_batch", "ig_account", accountId, {
+      repliedCount,
+      tone,
+    });
+  }
+
+  return { repliedCount, warnings: errors, checkedCount: comments.length };
 }
