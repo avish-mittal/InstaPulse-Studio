@@ -18,7 +18,7 @@ import {
 import { scoreContentPackage } from "./quality-gate";
 import { DATA_DIR, resolveSafeMediaPath } from "./storage";
 import { generateAssSubtitles } from "./subtitles";
-import { expandAcronymsForSpeech, generateVoiceover } from "./tts";
+import { expandAcronymsForSpeech, generateVoiceover, sanitizeScriptForVoiceover } from "./tts";
 import { getRecentLearningMemory } from "./learning-loop";
 import { runMediaCleanup, scanMediaStorage } from "./media-retention";
 import {
@@ -207,6 +207,19 @@ test("Series Mode tracks part numbers and locks character visual appearance", ()
   db.prepare("DELETE FROM reel_projects WHERE id = ?").run(projId);
   deleteContentSeries(series.id);
   deleteCharacterPersona(persona.id);
+});
+
+test("sanitizeScriptForVoiceover strips stage directions and prefers scene narrations", () => {
+  const cleaned = sanitizeScriptForVoiceover(
+    "[Scene 1] Narrator: **Bhai** (dramatic pause) ye galti mat karna!\nVisual: Zoom in"
+  );
+  assert.equal(cleaned, "Bhai ye galti mat karna! Zoom in");
+
+  const fromScenes = sanitizeScriptForVoiceover("Raw script ignored", [
+    { id: "1", durationSec: 3, narration: "Pehli line.", onScreenText: "A", visualPrompt: "V1" },
+    { id: "2", durationSec: 3, narration: "Dusri line.", onScreenText: "B", visualPrompt: "V2" },
+  ]);
+  assert.equal(fromScenes, "Pehli line. Dusri line.");
 });
 
 test("Hashtag quota enforces 30 unique tags per 7 days", () => {
@@ -696,4 +709,17 @@ test("Series Mode tracks part numbers and locks character visual appearance", ()
   db.prepare("DELETE FROM reel_projects WHERE id = ?").run(projId);
   deleteContentSeries(series.id);
   deleteCharacterPersona(persona.id);
+});
+
+test("sanitizeScriptForVoiceover strips stage directions and prefers scene narrations", () => {
+  const cleaned = sanitizeScriptForVoiceover(
+    "[Scene 1] Narrator: **Bhai** (dramatic pause) ye galti mat karna!\nVisual: Zoom in"
+  );
+  assert.equal(cleaned, "Bhai ye galti mat karna! Zoom in");
+
+  const fromScenes = sanitizeScriptForVoiceover("Raw script ignored", [
+    { id: "1", durationSec: 3, narration: "Pehli line.", onScreenText: "A", visualPrompt: "V1" },
+    { id: "2", durationSec: 3, narration: "Dusri line.", onScreenText: "B", visualPrompt: "V2" },
+  ]);
+  assert.equal(fromScenes, "Pehli line. Dusri line.");
 });

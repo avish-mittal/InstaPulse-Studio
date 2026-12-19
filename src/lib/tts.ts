@@ -428,7 +428,7 @@ async function synthesizeSingleGeminiSegment(input: {
               {
                 parts: [
                   {
-                    text: `Speak like a real Indian Hindi male Instagram storyteller, natural warm Mumbai/Delhi conversational accent, subtle dry comic pauses, emotional drop at the twist — completely human and unscripted, NOT robotic:\n\n${input.speechText}`,
+                    text: input.speechText,
                   },
                 ],
               },
@@ -927,6 +927,26 @@ asyncio.run(main())
   }
 }
 
+/**
+ * Strips script stage directions, scene headers, and markdown so TTS only speaks pure narration.
+ */
+export function sanitizeScriptForVoiceover(rawText: string, scenes?: SceneItem[]): string {
+  const sceneLines = (scenes || [])
+    .map((s) => (s.narration || "").trim())
+    .filter(Boolean);
+  if (sceneLines.length >= 2) {
+    return sceneLines.join(" ");
+  }
+
+  return rawText
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/^\s*(?:scene\s*\d+|narrator|voiceover|vo|hook|visual|on[- ]?screen(?:\s*text)?|cta|caption)\s*[:\-–]\s*/gim, "")
+    .replace(/[*_`#>]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export async function generateVoiceover(input: {
   projectId: string;
   text: string;
@@ -936,7 +956,7 @@ export async function generateVoiceover(input: {
   voice?: string;
 }): Promise<VoiceoverResult> {
   ensureDataDirs();
-  const cleanText = input.text.trim();
+  const cleanText = sanitizeScriptForVoiceover(input.text, input.scenes);
   if (!cleanText) {
     throw new Error("Voiceover script text cannot be empty.");
   }
@@ -959,7 +979,9 @@ export async function generateVoiceover(input: {
         projectId: input.projectId,
         geminiKey,
         romanScript: cleanText,
-        spokenText: input.spokenText?.trim() || cleanText,
+        spokenText: input.spokenText
+          ? sanitizeScriptForVoiceover(input.spokenText)
+          : cleanText,
         scenes: input.scenes,
         voiceName: input.voice || "Charon",
         outMp3,
