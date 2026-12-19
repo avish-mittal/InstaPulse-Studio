@@ -1565,3 +1565,153 @@ export async function publishReelToInstagram(calendarItemId: string): Promise<{
     throw err;
   }
 }
+
+export interface IgMediaComment {
+  id: string;
+  igMediaId: string;
+  mediaCaption: string | null;
+  mediaPermalink: string | null;
+  mediaViews: number;
+  username: string;
+  text: string;
+  timestamp: string;
+  likeCount: number;
+  alreadyRepliedByOwner: boolean;
+  existingReplies: Array<{ id: string; username: string; text: string; timestamp: string }>;
+}
+
+/**
+ * Fetches recent comments across the account's latest synced Instagram media
+ * using the Meta Graph API. Returns partial results + warnings if any media fails.
+ */
+export async function fetchRecentMediaComments(
+  accountId: string,
+  mediaLimit = 8
+): Promise<{ comments: IgMediaComment[]; warnings: string[] }> {
+  const db = getDb();
+  const account = db
+    .prepare("SELECT username FROM ig_accounts WHERE id = ?")
+    .get(accountId) as { username: string } | undefined;
+  const ownerUsername = (account?.username || "").toLowerCase();
+
+  const { accessToken, authMode } = getAccountToken(accountId);
+  const base = getApiBase(authMode);
+
+  const mediaRows = db
+    .prepare(
+      `SELECT ig_media_id, caption, permalink, views
+       FROM ig_media
+       WHERE account_id = ? AND ig_media_id IS NOT NULL
+       ORDER BY timestamp DESC
+       LIMIT ?`
+    )
+    .all(accountId, mediaLimit) as Array<{
+    ig_media_id: string;
+    caption: string | null;
+    permalink: string | null;
+    views: number;
+  }>;
+
+  const comments: IgMediaComment[] = [];
+  const warnings: string[] = [];
+
+  for (const media of mediaRows) {
+    // Skip synthetic/mock media IDs if any exist in local DB
+    if (!/^\d+$/.test(media.ig_media_id)) continue;
+
+    try {
+      const url = `${base}/${media.ig_media_id}/comments?fields=${encodeURIComponent(
+        "id,text,username,timestamp,like_count,replies{id,text,username,timestamp}"
+      )}&limit=25&access_token=${encodeURIComponent(accessToken)}`;
+
+      const res = await graphFetch<{
+        data?: Array<{
+          id: string;
+          text?: string;
+          username?: string;
+          timestamp?: string;
+          like_count?: number;
+          replies?: {
+            data?: Array<{
+              id: string;
+              text?: string;
+              username?: string;
+              timestamp?: string;
+            }>;
+          };
+        }>;
+      }>(url);
+
+      for (const c of res.data || []) {
+        const replies = (c.replies?.data || []).map((r) => ({
+          id: r.id,
+          username: r.username || "user",
+          text: r.text || "",
+          timestamp: r.timestamp || "",
+        }));
+        const alreadyRepliedByOwner =
+          Boolean(ownerUsername) &&
+          replies.some((r) => r.username.toLowerCase() === ownerUsername);
+
+        comments.push({
+          id: c.id,
+          igMediaId: media.ig_media_id,
+          mediaCaption: media.caption,
+          mediaPermalink: media.permalink,
+          mediaViews: media.views || 0,
+          username: c.username || "viewer",
+          text: c.text || "",
+          timestamp: c.timestamp || new Date().toISOString(),
+          likeCount: c.like_count || 0,
+          alreadyRepliedByOwner,
+          existingReplies: replies,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      warnings.push(`Media ${media.ig_media_id}: ${msg}`);
+      // Stop early if permission/token error applies to all media
+      if (msg.toLowerCase().includes("permission") || msg.toLowerCase().includes("token")) {
+        break;
+      }
+    }
+  }
+
+  comments.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  return { comments, warnings };
+}
+
+/**
+ * Posts a reply to a specific Instagram comment using the Meta Graph API.
+ */
+export async function replyToInstagramComment(
+  accountId: string,
+  commentId: string,
+  message: string
+): Promise<{ replyId: string }> {
+  const cleanMessage = message.trim();
+  if (!cleanMessage) {
+    throw new Error("Reply message cannot be empty.");
+  }
+
+  const { accessToken, authMode } = getAccountToken(accountId);
+  const base = getApiBase(authMode);
+
+  const params = new URLSearchParams({
+    message: cleanMessage,
+    access_token: accessToken,
+  });
+
+  const res = await graphFetch<{ id: string }>(`${base}/${commentId}/replies`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: params.toString(),
+  });
+
+  logAudit("comment_replied", "ig_comment", commentId, {
+    replyId: res.id,
+    preview: cleanMessage.slice(0, 80),
+  });
+
+  return { replyId: res.id };
+}

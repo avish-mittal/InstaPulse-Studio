@@ -194,7 +194,7 @@ function parseJsonSafely<T>(raw: string): T {
   return JSON.parse(cleaned) as T;
 }
 
-function buildAccountContext(accountId: string) {
+export function buildAccountContext(accountId: string) {
   const db = getDb();
   const account = getActiveAccount();
   if (!account || account.id !== accountId) {

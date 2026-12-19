@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
+  Bot,
   CalendarCheck2,
   Clapperboard,
   LayoutGrid,
@@ -68,6 +69,7 @@ function writeCachedAccount(next: AccountMini | null): void {
 
 const NAV_ITEMS = [
   { href: "/", label: "Overview", icon: LayoutGrid },
+  { href: "/manager", label: "AI Manager", icon: Bot },
   { href: "/studio", label: "Reel Studio", icon: Sparkles },
   { href: "/editor", label: "Video Editor", icon: Clapperboard },
   { href: "/calendar", label: "Queue & Publish", icon: CalendarCheck2 },

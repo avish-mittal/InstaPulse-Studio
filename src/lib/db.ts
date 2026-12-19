@@ -306,6 +306,30 @@ function initSchema(db: DatabaseSync): void {
       next_reel_directives TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS ai_manager_reports (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      report_json TEXT NOT NULL,
+      ai_provider TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS comment_replies (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      ig_media_id TEXT NOT NULL,
+      comment_id TEXT NOT NULL UNIQUE,
+      commenter_username TEXT,
+      comment_text TEXT NOT NULL,
+      reply_text TEXT NOT NULL,
+      tone TEXT DEFAULT 'chill_hinglish',
+      status TEXT NOT NULL DEFAULT 'draft',
+      ig_reply_id TEXT,
+      error_message TEXT,
+      replied_at TEXT,
+      created_at TEXT NOT NULL
+    );
   `);
 }
 
